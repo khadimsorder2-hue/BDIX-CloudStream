@@ -130,14 +130,14 @@ class FojikProvider : MainAPI() {
                         this.posterUrl = poster.ifBlank { null }
                         this.year = year
                         this.score = rating
-                        addQuality(quality)
+                        addQuality(quality ?: "")
                     }
                 } else {
                     newMovieSearchResponse(title, href, type) {
                         this.posterUrl = poster.ifBlank { null }
                         this.year = year
                         this.score = rating
-                        addQuality(quality)
+                        addQuality(quality ?: "")
                     }
                 }
             )
