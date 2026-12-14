@@ -1,5 +1,5 @@
 // use an integer for version numbers
-version = 2
+version = 3
 
 android {
     namespace = "com.redowan"
@@ -7,9 +7,11 @@ android {
 
 cloudstream {
     description = """
-        Fojik (fojik.site) — Hindi dual audio movies 480p-4K (MLWBD/Dooplay style).
-        GDRive download links resolved through the technews24 relay chain into
-        direct host pages. WordPress listing + ?s= search.
+        Fojik (fojik.site) — Hindi dual audio movies & TV/web series 480p-4K
+        (MLWBD/Dooplay style). v3: all quality rows resolve to direct streams
+        (GDrive googleusercontent / GDS / MEGA / gofile), full cast with
+        characters & photos, TMDb rating, genres, trailer, IMDb Top 250 and
+        18 main-page sections, posters + year on every card.
     """.trimIndent()
     authors = listOf("Redowan", "khadimsorder2-hue")
     status = 1
