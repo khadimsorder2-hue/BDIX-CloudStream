@@ -2,6 +2,7 @@ package com.redowan
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.nicehttp.NiceResponse
 import kotlinx.coroutines.async
@@ -66,24 +67,23 @@ class FojikProvider : MainAPI() {
 
     // ------------------------------------------------------------------ pages
 
-    // Order (as requested): Latest Movies -> Hindi -> Hindi Dubbed -> Dual
-    // Audio -> Bangla -> every remaining category on the site.
+    // v5 order (as requested): Latest Movies FIRST, then Hindi -> Hindi Dubbed
+    // -> Dual Audio -> Bangla -> every remaining category on the site, and the
+    // series categories at the very end so movies stay on top.
     // "search:bangla" is a search-driven section: fojik has no Bangla genre,
     // so Bangla-subtitled titles are matched via the WP search instead.
     override val mainPage = mainPageOf(
+        // 1. LATEST FIRST — /movie archive, newest uploads (verified live, 500 pages)
         "movie" to "Latest Movies",
+        // 2. Hindi block
         "genre/bollywood-hindi" to "Hindi",
         "genre/hindi-dubbed" to "Hindi Dubbed",
         "genre/dual-audio" to "Dual Audio",
+        // 3. Bangla via search (fojik has no Bangla genre)
         "search:bangla" to "Bangla",
+        // 4. English
         "genre/hollywood-english" to "Hollywood English",
-        "genre/tv-web-series" to "TV & Web Series",
-        "genre/bluray-new-released-slide-of-homepage" to "2K 1080p Full HD",
-        "genre/4k-ultra-hd-2160p" to "4K Ultra HD 2160p",
-        "genre/imdb-top-250-movies" to "IMDb Top 250 Movies",
-        "genre/oscar-winning-movies" to "Oscar Winning Movies",
-        "genre/dc-marvel-or-other-superhero-movies-tv-series" to "DC / Marvel / Superhero",
-        "genre/hevc-collection" to "HEVC Collection",
+        // 5. every other language on fojik.site (all live-verified)
         "genre/korean" to "Korean",
         "genre/japanese-chinese" to "Japanese & Chinese",
         "genre/tamil" to "Tamil",
@@ -93,16 +93,24 @@ class FojikProvider : MainAPI() {
         "genre/turkish" to "Turkish",
         "genre/spanish" to "Spanish",
         "genre/pakistani-movies" to "Pakistani Movies",
-        "genre/tv-show" to "TV Show",
-        "genre/tv-movie" to "TV Movie",
+        // 6. quality / collection pages
+        "genre/bluray-new-released-slide-of-homepage" to "2K 1080p Full HD",
+        "genre/4k-ultra-hd-2160p" to "4K Ultra HD 2160p",
+        "genre/hevc-collection" to "HEVC Collection",
+        "genre/imdb-top-250-movies" to "IMDb Top 250 Movies",
+        "genre/oscar-winning-movies" to "Oscar Winning Movies",
+        "genre/dc-marvel-or-other-superhero-movies-tv-series" to "DC / Marvel / Superhero",
         "genre/others" to "Others",
+        // 7. all genre tags of fojik.site
         "genre/action" to "Action",
         "genre/action-adventure" to "Action & Adventure",
         "genre/adventure" to "Adventure",
         "genre/animation" to "Animation",
         "genre/anime" to "Anime",
+        "genre/biographical" to "Biographical",
         "genre/comedy" to "Comedy",
         "genre/crime" to "Crime",
+        "genre/documentary" to "Documentary",
         "genre/drama" to "Drama",
         "genre/family" to "Family",
         "genre/fantasy" to "Fantasy",
@@ -113,8 +121,16 @@ class FojikProvider : MainAPI() {
         "genre/romance" to "Romance",
         "genre/sci-fi" to "Sci-Fi",
         "genre/sci-fi-fantasy" to "Sci-Fi & Fantasy",
+        "genre/sports" to "Sports",
+        "genre/sports-related-movies" to "Sports Related Movies",
         "genre/thriller" to "Thriller",
+        "genre/tv-movie" to "TV Movie",
         "genre/war" to "War",
+        "genre/war-politics" to "War & Politics",
+        "genre/western" to "Western",
+        // 8. series categories LAST (user wants movies on top)
+        "genre/tv-web-series" to "TV & Web Series",
+        "genre/tv-show" to "TV Show",
     )
 
     /** series-looking titles: "Signal [2016] : Season 1-2 …", "S01E04" etc. */
@@ -268,6 +284,18 @@ class FojikProvider : MainAPI() {
         val rows = parseFuRows(doc)
         val isSeries = isSeries(url, fullTitle) || tags.any { it.contains("TV/WEB", true) }
 
+        // v5: screenshots from the description become the wide background
+        // poster, so real movie images show in the info page
+        val shots = doc.select("div[itemprop=description] img[src]").map { it.attr("src") }
+            .filter { it.isNotBlank() && !it.contains("/themes/") }
+            .distinct()
+        val backdrop = shots.firstOrNull { it.contains("imgforwp") || it.contains("tmdb") }
+            ?: shots.firstOrNull()
+
+        // v5: the site's own "Watch trailer" player (dooplay ajax) -> YouTube embed
+        val trailer = doc.selectFirst("li.dooplay_player_option[data-post]")?.attr("data-post")
+            ?.let { fetchTrailer(it) }
+
         return if (isSeries) {
             // each download row becomes one playable "episode" named by quality
             val episodes = if (rows.isNotEmpty()) {
@@ -289,23 +317,43 @@ class FojikProvider : MainAPI() {
             }
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = backdrop
                 this.year = year
                 this.tags = tags
                 this.plot = plot
                 this.actors = directors + actors
+                addTrailer(trailer)
             }
         } else {
             val data = rows.joinToString(" ; ") { "${it.FU}@@${it.action}@@${it.FN}@@$url" }
                 .ifBlank { url }
             newMovieLoadResponse(title, url, TvType.Movie, data) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = backdrop
                 this.year = year
                 this.tags = tags
                 this.plot = plot
                 this.actors = directors + actors
+                addTrailer(trailer)
             }
         }
     }
+
+    /**
+     * v5: fojik's dooplay theme exposes the trailer via
+     * wp-admin/admin-ajax.php action=doo_player_ajax, which answers
+     * {"embed_url":"https://www.youtube.com/embed/XXXX","type":"trailer"}.
+     */
+    private suspend fun fetchTrailer(postId: String): String? = try {
+        val res = postForm(
+            "$mainUrl/wp-admin/admin-ajax.php",
+            mapOf("action" to "doo_player_ajax", "post" to postId, "nume" to "trailer", "type" to "movie"),
+            "$mainUrl/",
+        ).text
+        Regex(""""embed_url"\s*:\s*"([^"]+)"""").find(res)?.groupValues?.get(1)
+            ?.replace("\\/", "/")
+            ?.takeIf { it.startsWith("http") }
+    } catch (e: Exception) { null }
 
     // ------------------------------------------------------- relay machinery
 
