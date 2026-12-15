@@ -600,29 +600,45 @@ class FojikProvider : MainAPI() {
         } catch (e: Exception) { return false }
         val doc = Jsoup.parse(lp)
 
-        // (quality text, server name, href) — quality lives in the <p> block
+        // v6: scan every anchor on the page in document order. The current
+        // template lists  <blockquote><h2>Season 1</h2></blockquote>  followed
+        // by  <li><strong>480p [680MB] : </strong><a>GDrive</a>…</li>  per
+        // season/quality — the old <p>-only scan never saw those, and the <p>
+        // blocks it did see now point at the PARKED en.technews24.me domain.
         val targets = mutableListOf<Triple<String, String, String>>()
         val seen = mutableSetOf<String>()
-        for (p in doc.select("p")) {
-            val anchors = p.select("a[href]")
+        var season = ""
+        for (el in doc.body().select("h2, li, p")) {
+            if (el.tagName() == "h2") {
+                val t = el.text().trim()
+                if (Regex("(?i)season|\\bs\\d{1,2}\\b").containsMatchIn(t)) season = t
+                continue
+            }
+            val anchors = el.select("a[href]")
             if (anchors.isEmpty()) continue
-            val pText = p.text().trim()
+            var line = (el.selectFirst("> strong")?.text() ?: el.ownText()).trim()
+            if (line.isBlank()) line = el.text().trim()
+            line = line.substringBefore("|").trim().trimEnd(':', '-', '–').trim()
+            val label = listOf(season, line).filter { it.isNotBlank() }.joinToString(" ")
             for (a in anchors) {
                 val href = a.attr("abs:href").ifBlank { a.attr("href") }
                 if (!href.startsWith("http") || href.endsWith("#")) continue
                 if (!seen.add(href)) continue
                 val server = a.text().trim().ifBlank { "Server" }
                 val host = hostOf(href)
+                // dead parked relay domain + telegram MEGA lists: skip fast
+                if (host == "technews24.me" || host.endsWith(".technews24.me") ||
+                    host == "telegra.ph" || host.endsWith(".telegra.ph")) continue
                 // hand known external file hosts to the built-in extractors
-                if (listOf("gofile.io", "1fichier.com", "mega.nz", "mediafire.com").any {
+                if (listOf("gofile.io", "1fichier.com", "mega.nz", "mediafire.com", "transfer.it").any {
                         host == it || host.endsWith(".$it")
                     }) {
                     try { loadExtractor(href, linksUrl, subtitleCallback, callback) } catch (e: Exception) { }
                     continue
                 }
-                // everything else on this page is a technews24 relay anchor
+                // everything else is a technews24 relay anchor (en.technews24.site/go2.php …)
                 if (!host.contains("technews24")) continue
-                targets.add(Triple(pText, server, href))
+                targets.add(Triple(label, server, href))
             }
         }
 
@@ -652,23 +668,31 @@ class FojikProvider : MainAPI() {
         val finalUrl = resolveGoLink(goUrl, linksUrl) ?: return false
         val quality = qNum(pText)
         val hevc = if ("HEVC" in pText.uppercase()) " HEVC" else ""
-        val label = "$name $server${if (quality > 0) " ${quality}p" else ""}$hevc".trim()
+        val seasonPart = Regex("(?i)season\\s*\\d+").find(pText)?.value ?: ""
+        val label = ("$name $server${if (quality > 0) " ${quality}p" else ""}$hevc" +
+            (if (seasonPart.isNotBlank()) " · $seasonPart" else "")).trim()
 
         return when {
-            // GDrive -> cdn-hub /url is the download page; /embed 302s to the
-            // long-lived googleusercontent direct stream (verified live)
-            finalUrl.contains("cdn-hub") && "/url?" in finalUrl -> {
+            // GDrive/1Drive -> cdn-hub /url; /embed 302s either to the signed
+            // googleusercontent direct stream (single file = movie) or to an
+            // album.php page listing every episode file of a season pack
+            // (verified live: album card embed.php?photo&sl -> video/mkv direct)
+            finalUrl.contains("cdn-hub") && ("/url?" in finalUrl || "/embed?" in finalUrl || "album.php" in finalUrl) -> {
                 val embed = finalUrl.replace("/url?", "/embed?")
-                val playable = try {
-                    val fr = app.get(
+                val fr = try {
+                    app.get(
                         embed,
                         headers = mapOf("Referer" to "$mainUrl/", "User-Agent" to headers["User-Agent"]!!),
                         timeout = 30,
                     )
-                    if (fr.url.contains("googleusercontent") || fr.url.contains("google.com")) fr.url else embed
-                } catch (e: Exception) { embed }
-                emit(callback, label, playable, quality)
-                true
+                } catch (e: Exception) { null }
+                if (fr != null && fr.url.contains("album.php")) {
+                    resolveAlbum(fr.url, label, quality, subtitleCallback, callback)
+                } else {
+                    val playable = if (fr != null && (fr.url.contains("googleusercontent") || fr.url.contains("google.com"))) fr.url else embed
+                    emit(callback, label, playable, quality)
+                    true
+                }
             }
             // GDS -> boabd file page -> clouddownload -> signed R2 direct file
             finalUrl.contains("boabd.com/file/") || finalUrl.contains("boabd.") -> {
@@ -688,6 +712,51 @@ class FojikProvider : MainAPI() {
                 } catch (e: Exception) { false }
             }
         }
+    }
+
+    /**
+     * v6: season packs resolve to a cdn-hub album.php — one .file-card per
+     * episode ("Panchayat S01 E01 WebRip Hindi 480p ESub - .mkv") with a
+     * file-dl-link embed.php?photo=…&sl=… that 302s to the signed
+     * googleusercontent direct file. Emit every episode of the album.
+     */
+    private suspend fun resolveAlbum(
+        albumUrl: String,
+        label: String,
+        quality: Int,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit,
+    ): Boolean {
+        val doc = try {
+            app.get(
+                albumUrl,
+                headers = mapOf("Referer" to "https://cdn.cdn-hub.xyz/", "User-Agent" to headers["User-Agent"]!!),
+                timeout = 30,
+            ).document
+        } catch (e: Exception) { return false }
+        var any = false
+        for (card in doc.select(".file-card")) {
+            val tEl = card.selectFirst(".file-title") ?: continue
+            val title = tEl.attr("title").ifBlank { tEl.text() }.trim()
+            val a = card.selectFirst("a.file-dl-link") ?: continue
+            val href = a.attr("abs:href").ifBlank { a.attr("href") }
+            if (!href.startsWith("http")) continue
+            val direct = try {
+                app.get(
+                    href,
+                    headers = mapOf("Referer" to albumUrl, "User-Agent" to headers["User-Agent"]!!),
+                    timeout = 30,
+                ).url
+            } catch (e: Exception) { continue }
+            val h = hostOf(direct)
+            if (!(h.contains("googleusercontent") || h.contains("google.com") || finalPlayable(direct))) continue
+            val ep = Regex("(?i)S\\d{1,2}\\s*E\\s*\\d{1,3}").find(title)?.value?.replace(Regex("\\s+"), "")
+                ?: title.substringBefore(".mkv").trim().trimEnd('-', ' ').take(40)
+            if (ep.isBlank()) continue
+            emit(callback, "$label · $ep", direct, qNum(title).takeIf { it > 0 } ?: quality)
+            any = true
+        }
+        return any
     }
 
     private suspend fun emit(callback: (ExtractorLink) -> Unit, label: String, url: String, quality: Int) {

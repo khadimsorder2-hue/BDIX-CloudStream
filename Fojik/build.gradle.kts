@@ -1,5 +1,5 @@
 // use an integer for version numbers
-version = 5
+version = 6
 
 android {
     namespace = "com.redowan"
@@ -8,13 +8,14 @@ android {
 cloudstream {
     description = """
         Fojik (fojik.site) — Hindi dual audio movies & TV/web series 480p-4K
-        (MLWBD/Dooplay style). v5: Latest first + ALL 48 site categories with
-        series sections last, fixed search selectors, screenshot backdrop
-        images, YouTube trailer via doo_player_ajax; every relay chain
-        resolves to direct streams (GDrive googleusercontent / GDS R2 /
-        MEGA / gofile) with quality labels per server row, full cast with
-        characters & photos, search, posters.
-    """.trimIndent()
+        (MLWBD/Dooplay style). v6: SERIES/SEASON DECODE FIXED — full links-page
+        scan (per-season go2.php lines the old <p>-scan missed), dead
+        technews24.me relay skipped, cdn-hub album.php decoded into per-episode
+        direct googleusercontent streams. Plus v5: Latest first + all 48 site
+        categories with series last, screenshot backdrops, YouTube trailer,
+        every relay chain to direct streams (GDrive / GDS R2 / MEGA / gofile),
+        quality labels per server row, full cast, search, posters.
+    """.trimIndent().trimIndent()
     authors = listOf("Redowan", "khadimsorder2-hue")
     status = 1
     tvTypes = listOf("Movie", "TvSeries")
