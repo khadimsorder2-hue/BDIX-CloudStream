@@ -642,7 +642,7 @@ class FojikProvider : MainAPI() {
         }
     }
 
-    private fun emit(callback: (ExtractorLink) -> Unit, label: String, url: String, quality: Int) {
+    private suspend fun emit(callback: (ExtractorLink) -> Unit, label: String, url: String, quality: Int) {
         callback(
             newExtractorLink(this.name, label, url) {
                 this.referer = mainUrl
