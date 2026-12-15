@@ -606,7 +606,7 @@ class FojikProvider : MainAPI() {
         val hevc = if ("HEVC" in pText.uppercase()) " HEVC" else ""
         val label = "$name $server${if (quality > 0) " ${quality}p" else ""}$hevc".trim()
 
-        when {
+        return when {
             // GDrive -> cdn-hub /url is the download page; /embed 302s to the
             // long-lived googleusercontent direct stream (verified live)
             finalUrl.contains("cdn-hub") && "/url?" in finalUrl -> {
