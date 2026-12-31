@@ -207,22 +207,27 @@ class FojikProvider : MainAPI() {
             val dub = "dual audio" in lower || "hindi dubbed" in lower || "hindi org" in lower ||
                 "dual-audio" in href || "hindi-dubbed" in href
             val sub = "esub" in lower || "eng sub" in lower || "e-sub" in lower
+            // dub/sub shown inside the quality chip ("480p · Dual Audio · ESub") —
+            // addDubStatus is AnimeSearchResponse-only in this CloudStream version
+            val qLabel = listOfNotNull(
+                quality,
+                "Dual Audio".takeIf { dub },
+                "ESub".takeIf { sub },
+            ).joinToString(" · ")
             out.add(
                 if (type == TvType.TvSeries) {
                     newTvSeriesSearchResponse(clean, href, type) {
                         this.posterUrl = poster
                         this.year = year
                         this.score = rating
-                        addQuality(quality ?: "")
-                        addDubStatus(dub, sub)
+                        addQuality(qLabel)
                     }
                 } else {
                     newMovieSearchResponse(clean, href, type) {
                         this.posterUrl = poster
                         this.year = year
                         this.score = rating
-                        addQuality(quality ?: "")
-                        addDubStatus(dub, sub)
+                        addQuality(qLabel)
                     }
                 }
             )
@@ -324,15 +329,18 @@ class FojikProvider : MainAPI() {
         val imdbScore = doc.selectFirst("#repimdb strong")?.text()?.trim()
             ?.replace(Regex("[^0-9.]"), "")?.toFloatOrNull()?.let { Score.from10(it) }
 
-        // v7: Dooplay "Similar titles" block (#single_relacionados) -> watch-next row
-        val recommendations: List<SearchResponse> =
-            doc.selectFirst("#single_relacionados")?.let { rel ->
-                try {
-                    parseCards(Jsoup.parse(rel.outerHtml()))
-                } catch (e: Exception) {
-                    emptyList()
-                }
-            }.orEmpty().take(12)
+        // v7: Dooplay "Similar titles" block (#single_relacionados) -> watch-next row.
+        // Explicit if/else — a `?.let` on jspecify-annotated selectFirst breaks
+        // inference on this compiler (repo-wide known issue).
+        val recommendations: List<SearchResponse> = run {
+            val rel = doc.selectFirst("#single_relacionados")
+            if (rel == null) emptyList()
+            else try {
+                parseCards(Jsoup.parse(rel.outerHtml())).take(12)
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
 
         // v7: "[Complete]" anywhere in the title -> completed series
         val complete = Regex("(?i)\\[\\s*complete\\s*]|\\bcomplete\\b").containsMatchIn(fullTitle)
