@@ -4,6 +4,7 @@ import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
@@ -18,6 +19,7 @@ import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.net.URLEncoder
 
@@ -155,7 +157,6 @@ class MlsbdProvider : MainAPI() {
             .ifBlank { doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim() ?: "" }
             .ifBlank { doc.selectFirst("h1")?.text()?.trim() ?: "" }
             .ifBlank { url }
-        val year = Regex("(?<=\\()\\d{4}(?=\\))").find(title)?.value?.toIntOrNull()
         val image = doc.select("img.aligncenter").attr("src")
             .ifBlank { doc.selectFirst("meta[property=og:image]")?.attr("content") ?: "" }
 
@@ -171,7 +172,56 @@ class MlsbdProvider : MainAPI() {
             .joinToString("\n")
             .ifBlank { doc.selectFirst("meta[name=description]")?.attr("content")?.trim() ?: "" }
         val tags = doc.select("a[rel=tag]").map { it.text().trim() }
-            .filter { it.isNotBlank() }.distinct().take(6).ifEmpty { null }
+            .filter { it.isNotBlank() }.distinct().take(6)
+            .ifEmpty {
+                // v6: posts carry genres in the meta line "N/A | Comedy, Drama, Romance | 03 Dec 2026"
+                doc.select(".misc").text().split("|")
+                    .map { it.trim() }
+                    .firstOrNull { it.contains(",") }
+                    ?.split(",")?.map { it.trim() }
+                    ?.filter { it.isNotBlank() }
+                    ?.take(6)
+                    ?.ifEmpty { null }
+            }
+
+        // v6: IMDb score from the ratings block ("IMDb Ratings : (8.2)")
+        val score = Regex("IMDb\\s*Ratings\\s*:?\\s*\\(?([0-9]+(?:\\.[0-9]+)?)", RegexOption.IGNORE_CASE)
+            .find(doc.select(".details").text())?.groupValues?.get(1)
+            ?.toFloatOrNull()?.takeIf { it in 1f..10f }?.let { Score.from10(it) }
+
+        // v6: year fallback from the meta line (titles don't always carry (yyyy))
+        val miscText = doc.select(".misc").text().replace(Regex("\\s+"), " ").trim()
+        val miscYear = Regex("\\b(19|20)\\d{2}\\b").find(miscText)?.value?.toIntOrNull()
+        val year = Regex("(?<=\\()\\d{4}(?=\\))").find(title)?.value?.toIntOrNull() ?: miscYear
+
+        // v6: first screenshot (below the "Screenshots" header) as backdrop
+        val backdrop: String? = run {
+            val shot = doc.selectFirst("div.post-section-title.screenshots")
+            var sib = shot?.nextElementSibling()
+            var found: String? = null
+            var hops = 0
+            while (sib != null && hops < 4 && found == null) {
+                val img = sib.selectFirst("img[src]")
+                val src = img?.attr("abs:src").orEmpty().ifBlank { img?.attr("src").orEmpty() }
+                if (src.startsWith("http") && !src.contains("logo")) found = src
+                sib = sib.nextElementSibling()
+                hops++
+            }
+            found
+        }
+
+        // v6: "You May Also Like" (.related-post) -> watch-next row
+        // (explicit if/else — a `?.let` on jspecify-annotated selectFirst
+        // breaks inference on this compiler)
+        val recommendations: List<SearchResponse> = run {
+            val rel = doc.selectFirst(".related-post")
+            if (rel == null) emptyList()
+            else try {
+                parseCards(Jsoup.parse(rel.outerHtml())).take(12)
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
 
         // Download sections in document order. 1 (or 0 with stray links) =
         // movie; several per-episode sections = series.
@@ -232,18 +282,24 @@ class MlsbdProvider : MainAPI() {
             episodes.sortBy { it.episode }
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
                 this.posterUrl = image.ifBlank { null }
+                this.backgroundPosterUrl = backdrop
                 this.plot = plot.ifBlank { null }
                 this.tags = tags
                 this.year = year
+                this.recommendations = recommendations
+                score?.let { this.score = it }
             }
         } else {
             val all = sections.values.flatten().distinctBy { it.url }
             val data = all.joinToString(" ; ") { it.pack() }
             newMovieLoadResponse(title, url, TvType.Movie, data) {
                 this.posterUrl = image.ifBlank { null }
+                this.backgroundPosterUrl = backdrop
                 this.plot = plot.ifBlank { null }
                 this.tags = tags
                 this.year = year
+                this.recommendations = recommendations
+                score?.let { this.score = it }
             }
         }
     }

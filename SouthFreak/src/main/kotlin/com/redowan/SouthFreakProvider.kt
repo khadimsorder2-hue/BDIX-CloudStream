@@ -6,6 +6,7 @@ import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SearchResponseList
 import com.lagradost.cloudstream3.SubtitleFile
@@ -144,6 +145,10 @@ class SouthFreakProvider : MainAPI() {
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class WpContent(val rendered: String? = null)
 
+    /** v3: minimal shape for the ?slug= lookup (id + category ids). */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class WpRef(val id: Long? = null, val categories: List<Long> = emptyList())
+
     /** One download button captured on a post page. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class SfFileData(
@@ -221,6 +226,32 @@ class SouthFreakProvider : MainAPI() {
             val link = post.link ?: return@mapNotNull null
             val title = decodeHtml(post.title?.rendered) ?: return@mapNotNull null
             toSearchResponse(title, link, posterOf(post.content?.rendered))
+        }
+    }
+
+    /**
+     * v3: "You may also like" — same primary category via the REST API,
+     * excluding this post. Two cheap requests; returns [] silently whenever
+     * the REST API is unreachable (Cloudflare challenge etc.).
+     */
+    private suspend fun fetchRecommendations(url: String): List<SearchResponse> {
+        return try {
+            val slug = url.trimEnd('/').substringAfterLast('/')
+            if (slug.isBlank()) return emptyList()
+            val refText = app.get(
+                "$mainUrl/wp-json/wp/v2/posts?slug=$slug&_fields=id,categories",
+                headers = docHeaders, timeout = 20
+            ).text
+            val refs = tryParseJson<List<WpRef>>(refText) ?: return emptyList()
+            val me = refs.firstOrNull() ?: return emptyList()
+            val postId = me.id ?: return emptyList()
+            val catId = me.categories.firstOrNull() ?: return emptyList()
+            wpPosts(
+                "$mainUrl/wp-json/wp/v2/posts?categories=$catId" +
+                    "&exclude=$postId&per_page=10&_fields=id,title,link,content"
+            ).filter { it.url != url }.take(10)
+        } catch (e: Exception) {
+            emptyList()
         }
     }
 
@@ -313,6 +344,12 @@ class SouthFreakProvider : MainAPI() {
         )
         val fullPlot = plotExtras.joinToString("\n").ifBlank { null }
 
+        // v3: site IMDb rating -> real score chip + title year
+        val score = imdbRating?.replace(Regex("[^0-9.]"), "")?.toFloatOrNull()
+            ?.takeIf { it in 1f..10f }?.let { Score.from10(it) }
+        val year = Regex("\\b(19|20)\\d{2}\\b").find(title)?.value?.toIntOrNull()
+        val recommendations = fetchRecommendations(url)
+
         return if (isSeries) {
             // Season packs ship one file per quality -> one episode per quality.
             val episodes = mutableListOf<Episode>()
@@ -327,16 +364,24 @@ class SouthFreakProvider : MainAPI() {
             }
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = poster
                 this.plot = fullPlot
                 this.tags = genres?.takeIf { it.isNotEmpty() }
                     ?: listOfNotNull(language?.takeIf { it.isNotBlank() }, "Web Series")
+                this.year = year
+                this.recommendations = recommendations
+                score?.let { this.score = it }
             }
         } else {
             newMovieLoadResponse(title, url, TvType.Movie, packData(files)) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = poster
                 this.plot = fullPlot
                 this.tags = genres?.takeIf { it.isNotEmpty() }
                     ?: listOfNotNull(language?.takeIf { it.isNotBlank() })
+                this.year = year
+                this.recommendations = recommendations
+                score?.let { this.score = it }
             }
         }
     }

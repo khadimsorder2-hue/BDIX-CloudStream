@@ -1,12 +1,12 @@
 // use an integer for version numbers
-version = 5
+version = 6
 
 android {
     namespace = "com.redowan"
 }
 
 cloudstream {
-    description = "MLSBD (mlsbd.co) — Latest, Bengali, Bangla Dubbed, Bollywood & Hollywood movies/series. CNCVerse-grade extraction (savelinks resolver + GDFlix R2 / GDxFiles / MultiCloud / HubCloud / Pixeldrain) with per-source speed + view counters."
+    description = "MLSBD (mlsbd.co) — Latest, Bengali, Bangla Dubbed, Bollywood & Hollywood movies/series. v6: You-May-Also-Like recommendations, IMDb score, backdrop screenshots, genres/year from the meta line — plus CNCVerse-grade extraction (savelinks resolver + GDFlix R2 / GDxFiles / MultiCloud / HubCloud / Pixeldrain) with per-source speed + view counters."
     authors = listOf("Redowan")
 
     /**
