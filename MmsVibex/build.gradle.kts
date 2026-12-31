@@ -1,5 +1,5 @@
 // use an integer for version numbers
-version = 6
+version = 7
 
 android {
     namespace = "com.redowan"
@@ -8,10 +8,16 @@ android {
 cloudstream {
     description = """
         MmsVibeX - desi viral mms leaks site. Ad-free direct streams.
-        Reference stills, photo galleries and album videos are big tap-able cards under the info.
-        Every photo opens a detail page with the full-size image; use its open-in-browser
-        icon to view the photo in true fullscreen.
-        All categories, albums (playlists), search with pages and home sorting (latest / popular / most viewed / longest / random).
+        v7 FULL WIRING (live-verified 2026-12-31): instant quick search via the
+        site's own search-suggest API, new AI category, views/likes shown on the
+        info page, per-link quality parsing, CDN moved to cdn.mmsvibex.live
+        (both hosts accepted in every fallback), per-source speed class +
+        persistent view counters on every stream ([Fast | N views]).
+        Reference stills, photo galleries and album videos are big tap-able cards
+        under the info. Every photo opens a detail page with the full-size image;
+        use its open-in-browser icon to view the photo in true fullscreen.
+        All categories, albums (playlists), paginated search and home sorting
+        (latest / popular / most viewed / longest / random).
         Marked pure NSFW: hidden from normal movie/TV sections - enable NSFW in
         Settings > Providers > Preferred media type to see and use this provider.
     """.trimIndent()
@@ -31,5 +37,5 @@ cloudstream {
     )
     language = "bn"
 
-    iconUrl = "https://cdn.mmsvibex.fit/mmsvibex_logo.png"
+    iconUrl = "https://cdn.mmsvibex.live/mmsvibex_logo.png"
 }

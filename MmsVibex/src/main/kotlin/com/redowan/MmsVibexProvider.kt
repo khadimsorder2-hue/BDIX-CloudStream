@@ -50,7 +50,8 @@ open class MmsVibexProvider : MainAPI() {
     override var name = "MmsVibeX"
     override val hasMainPage = true
     override val hasDownloadSupport = true
-    override val hasQuickSearch = false
+    // v7: the site exposes wp-json/mmsvibe/v1/search-suggest — wired as quick search
+    override val hasQuickSearch = true
     override val instantLinkLoading = true
     override var lang = "bn"
     // PURE NSFW ONLY. CloudStream's filterProviderByPreferredMedia() hides providers whose
@@ -101,6 +102,7 @@ open class MmsVibexProvider : MainAPI() {
         "/photos/" to "Photo Albums",
         // --- categories ---
         "/category/bangladesi/" to "Bangladeshi",
+        "/category/ai-porn/" to "AI",
         "/category/indian/" to "Indian",
         "/category/desi/" to "Desi",
         "/category/pakistani/" to "Pakistani",
@@ -279,6 +281,36 @@ open class MmsVibexProvider : MainAPI() {
         val thumb = post.embedded?.featuredMedia?.firstOrNull()?.sourceUrl
         return newMovieSearchResponse(title, link, TvType.NSFW) {
             this.posterUrl = thumb
+        }
+    }
+
+    /** v7: instant quick search via the site's own search-suggest endpoint. */
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    private data class SuggestItem(
+        val label: String? = null,
+        val type: String? = null,
+        val url: String? = null
+    )
+
+    override suspend fun quickSearch(query: String): List<SearchResponse>? {
+        if (query.isBlank()) return null
+        return try {
+            val enc = java.net.URLEncoder.encode(query, "UTF-8")
+            val res = app.get("$mainUrl/wp-json/mmsvibe/v1/search-suggest?q=$enc", headers = headers)
+            AppUtils.parseJson<List<SuggestItem>>(res.text).orEmpty()
+                .mapNotNull { s ->
+                    val u = normUrl(s.url) ?: return@mapNotNull null
+                    // actor-album suggestions carry a ?s= search link — skip them,
+                    // only direct video pages are playable detail pages
+                    if (u.contains("?s=") || u.contains("/photos/") || u.contains("/video-photos/") ||
+                        u.contains("/category/") || u.contains("/tag/")
+                    ) return@mapNotNull null
+                    val name = s.label?.trim().takeUnless { it.isNullOrEmpty() } ?: return@mapNotNull null
+                    newMovieSearchResponse(name, u, TvType.NSFW) {}
+                }
+                .take(10)
+        } catch (e: Exception) {
+            null
         }
     }
 
@@ -464,6 +496,20 @@ open class MmsVibexProvider : MainAPI() {
         val plot = doc.selectFirst("meta[property=\"og:description\"]")?.attr("content")
         val duration = playerCfg?.durationHint?.toInt()
 
+        // v7: the under-thumb counters on the page (views + like rating)
+        val views = doc.selectFirst(".under-thumb .views")?.text()?.trim()
+            ?.replace(Regex("[^0-9.KM%]"), "")?.takeIf { it.isNotBlank() }
+        val likes = doc.selectFirst(".under-thumb .rating")?.text()?.trim()
+            ?.replace(Regex("[^0-9%]"), "")?.takeIf { it.isNotBlank() }
+        val statsLine = listOfNotNull(
+            views?.let { "Views: $it" },
+            likes?.let { "Likes: $it" },
+        ).joinToString(" · ").ifBlank { null }
+        val fullPlot = listOfNotNull(statsLine, plot)
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+            .ifBlank { null }
+
         val tags = doc.select("a[href*=\"/tag/\"]").map { it.text().trim() }
             .filter { it.isNotBlank() }
             .distinct()
@@ -478,8 +524,9 @@ open class MmsVibexProvider : MainAPI() {
             if (s != null && !refs.contains(s)) refs.add(s)
         }
         // safety net: any clean-frame URL present in the page
+        // (v7: CDN moved to cdn.mmsvibex.live — both hosts accepted)
         if (refs.isEmpty()) {
-            Regex("https://cdn\\.mmsvibex\\.fit/clean-(frames|thumbnails)/[^\"'\\s]+\\.jpg")
+            Regex("https://cdn\\.mmsvibex\\.(?:fit|live)/clean-(frames|thumbnails)/[^\"'\\s]+\\.jpg")
                 .findAll(doc.html())
                 .forEach { m ->
                     val u = m.value
@@ -580,7 +627,7 @@ open class MmsVibexProvider : MainAPI() {
         return newMovieLoadResponse(title, url, TvType.NSFW, data) {
             this.posterUrl = poster
             this.backgroundPosterUrl = background
-            this.plot = plot
+            this.plot = fullPlot
             this.tags = tags.ifEmpty { listOf("MmsVibeX") }
             this.duration = duration
             if (recommendations.isNotEmpty()) this.recommendations = recommendations
@@ -672,9 +719,9 @@ open class MmsVibexProvider : MainAPI() {
             }
         }
 
-        // 3) raw scan for cdn mp4 (last resort)
+        // 3) raw scan for cdn mp4 (last resort; v7: cdn.mmsvibex.live + .fit)
         if (out.isEmpty()) {
-            Regex("https://cdn\\.mmsvibex\\.fit/[^\"'\\\\\\s]+\\.mp4[^\"'\\\\\\s]*")
+            Regex("https://cdn\\.mmsvibex\\.(?:fit|live)/[^\"'\\\\\\s]+\\.mp4[^\"'\\\\\\s]*")
                 .findAll(doc.html())
                 .forEach { out.add(it.value to "Original") }
         }
@@ -707,13 +754,20 @@ open class MmsVibexProvider : MainAPI() {
             }
 
             for ((linkUrl, label) in pairs) {
+                // v7: real quality from the label ("720p") and SourceStats
+                // speed + persistent view counters on every emitted link
+                val q = Regex("(\\d{3,4})\\s*p", RegexOption.IGNORE_CASE)
+                    .find(label)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: Qualities.Unknown.value
+                val host = SourceStats.hostKeyOf(linkUrl)
+                SourceStats.record(host)
                 callback.invoke(
                     newExtractorLink(
                         source = this.name,
-                        name = "$name - $label",
+                        name = SourceStats.decorate(host, "$name - $label"),
                         url = linkUrl
                     ) {
-                        this.quality = Qualities.Unknown.value
+                        this.quality = q
                         this.referer = "$mainUrl/"
                         this.headers = mapOf(
                             "User-Agent" to UA,
