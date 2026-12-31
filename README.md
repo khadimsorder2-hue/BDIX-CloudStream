@@ -23,7 +23,7 @@ Every provider's site was probed live; healthy sites verified selector-by-select
 - **FullyMaza** (v8) — 🔄 https://blackwhiz.com — fullymaza.qpon dead, fullmaza.net 301s to the rebranded BlackWhiz; multi-base auto-resolve added, plugin revived from `status = 0`
 - **SouthFreak** (v2) — 🔄 https://southfreak.homes — .vip 301s here; Cloudflare-fronted now
 - **MmsVibeX** (18+, v6) — 🔄 https://mmsvibex.live — .fit 301s here; CDN (cdn.mmsvibex.fit) unchanged and verified
-- **Krx18** (18+) — ✅ https://krx18.com verified live (`article.item.movies` cards intact, posters via cdnupload.com)
+- **Krx18** (18+, v6 full-flow) — ✅ https://krx18.com verified live end-to-end: real server names on every link (Server 1 / playkrx18.site), true quality labels (the 9stream getplay URL carries the file's native /hls/<q>/ — one signed rendition per file: some 720p, some 1080p), full cast with roles + headshots, Similar-titles recommendations, year from post date; Server 2/3 (mov18plus.cloud = abyss v5) remains service-worker + iframe locked by design
 - **Mp4Moviez** — ✅ verified live (`.fl` cards + `.moviename` intact)
 - **MoviPK** — ✅ verified live (`.ml-mask.jt` cards, `mvic-desc` detail)
 - **WatchMoviesPk** — ✅ verified live (`.postbox` cards, detail on watchonline-movies.com.pk)

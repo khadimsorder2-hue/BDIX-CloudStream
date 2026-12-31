@@ -1,9 +1,12 @@
 package com.redowan
 
+import com.lagradost.cloudstream3.Actor
+import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SearchResponseList
 import com.lagradost.cloudstream3.SubtitleFile
@@ -21,6 +24,7 @@ import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.json.JSONObject
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
 import javax.crypto.Cipher
@@ -30,7 +34,23 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * Krx18 (https://krx18.com) - NSFW Dooplay 2.5.22 based erotic movie site
  *
- * Player chain (v3):
+ * v6 — full-flow build (verified live end-to-end 2026-12-31):
+ *  - REAL SERVER NAMES: the post's #playeroptionsul list ("Server 1" /
+ *    playkrx18.site, "Server 3" / mov18plus.cloud) is parsed in load() and
+ *    carried through the data payload, so every link label is
+ *    "Krx18 · Server 1 · playkrx18.site · 720p" instead of generic "Server N".
+ *  - TRUE QUALITY: the 9stream getplay final URL carries the file's native
+ *    quality in /hls/<q>/ (verified: one post is 720, another is 1080 — one
+ *    signed rendition per file; cross-quality path swaps return "error data
+ *    check" because the quality is baked into the segment signatures).
+ *    The link now reports the real 720p/1080p so the player quality chip and
+ *    link list show actual values instead of Unknown.
+ *  - CAST: #cast .person blocks (actors + director with TMDb headshots;
+ *    placeholder no/cast.png filtered).
+ *  - RECOMMENDATIONS: Dooplay "Similar titles" #single_relacionados -> watch-next row.
+ *  - YEAR from .extra .date ("Dec. 08, 2026"), optional rating -> Score.
+ *
+ * Player chain (v3, still verified live):
  *  1. Dooplay player API: GET /wp-json/dooplayer/v2/{postid}/{type}/{nume}
  *     -> { type: "iframe", embed_url: "https://play.playkrx18.site/play/{hash}" }
  *     Plain browser headers first (verified), then xhr headers + CloudflareKiller.
@@ -44,6 +64,12 @@ import javax.crypto.spec.SecretKeySpec
  *      - decrypt data with 9bd30d612d2bb1bda34743f8608e68c4 / z3M9zQ2pX7k4 -> final HLS URL
  *  3. Fallbacks: admin-ajax doo_player_ajax (same embed_url shape) + page iframe scan,
  *     plus loadExtractor for any embed hosts the app already knows.
+ *
+ *  Server 2/3 (mov18plus.cloud = abyss.to "SoTrym" v5): re-verified 2026-12-31
+ *  — still browser-locked by design (abyssplayer.stream.js + data-worker
+ *  sw.import.v5.js service-worker streaming with per-range signed URLs and
+ *  iframe-hostname lock). CloudStream can only hand ExoPlayer a plain URL, so
+ *  this host can never play natively - skipped without wasting round-trips.
  *
  *  v3 fixes ("no link found" bug):
  *   - NiceHttp post(data=map) uses FormBody.addEncoded() which does NOT url-encode
@@ -227,12 +253,16 @@ open class Krx18Provider : MainAPI() {
     }
 
     // ---------------- LOAD ----------------
+    /** one entry of the post's Dooplay player options list */
+    private data class PlayerOption(val nume: Int, val title: String, val server: String)
+
     override suspend fun load(url: String): LoadResponse {
         val doc = app.get(url, headers = headers, interceptor = cfKiller).document
 
         val title = doc.selectFirst("meta[property=\"og:title\"]")?.attr("content")
             ?.replace(Regex("\\s*\\|.*$"), "")
             ?.trim()
+            ?: doc.selectFirst(".data h1")?.text()?.trim()
             ?: doc.selectFirst("h1")?.text()
             ?: "Krx18 Movie"
 
@@ -240,10 +270,15 @@ open class Krx18Provider : MainAPI() {
             ?: cleanImg(doc.selectFirst(".poster img, article img")?.attr("src"))
 
         val plot = doc.selectFirst("meta[property=\"og:description\"]")?.attr("content")
+            ?: doc.selectFirst("[itemprop=description]")?.text()?.trim()?.takeIf { it.isNotBlank() }
             ?: doc.selectFirst(".wp-content p, .description p")?.text()
 
+        // v6: the live page carries the date in .extra .date ("Dec. 08, 2026");
+        // the old .metadata span list does not exist on Dooplay 2.5.22.F posts.
+        val dateStr = doc.selectFirst(".extra .date, .extra span[itemprop=dateCreated]")?.text()?.trim()
         val meta = doc.select(".metadata span").map { it.text().trim() }
-        val year = meta.firstOrNull { Regex("^(19|20)\\d{2}$").matches(it) }?.toIntOrNull()
+        val year = dateStr?.let { Regex("(19|20)\\d{2}").find(it)?.value?.toIntOrNull() }
+            ?: meta.firstOrNull { Regex("^(19|20)\\d{2}$").matches(it) }?.toIntOrNull()
         val duration = meta.firstOrNull { it.contains("min") }
             ?.let { Regex("(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() }
 
@@ -253,13 +288,57 @@ open class Krx18Provider : MainAPI() {
 
         val rating = doc.selectFirst(".rating, .dt_rating_vgs")?.text()
             ?.trim()?.takeIf { it.isNotBlank() }
+        val score = rating?.replace(Regex("[^0-9.]"), "")?.toFloatOrNull()
+            ?.takeIf { it in 1f..10f }?.let { Score.from10(it) }
+
+        // v6: full cast with roles (placeholder no/cast.png filtered out)
+        val actors = doc.select("#cast .person[itemprop=actor]").mapNotNull { p ->
+            val name = p.selectFirst("meta[itemprop=name]")?.attr("content")?.trim().orEmpty()
+                .ifBlank { p.selectFirst(".name a")?.text()?.trim().orEmpty() }
+            if (name.isBlank()) null
+            else ActorData(
+                actor = Actor(
+                    name,
+                    p.selectFirst("img")?.attr("src")?.takeUnless { it.contains("no/cast.png") }
+                ),
+                roleString = p.selectFirst(".caracter")?.text()?.trim()?.takeIf { it.isNotBlank() },
+            )
+        }
+        val directors = doc.select("#cast .person[itemprop=director]").mapNotNull { p ->
+            val name = p.selectFirst("meta[itemprop=name]")?.attr("content")?.trim().orEmpty()
+                .ifBlank { p.selectFirst(".name a")?.text()?.trim().orEmpty() }
+            if (name.isBlank()) null
+            else ActorData(Actor(name, null), roleString = "Director")
+        }
+
+        // v6: real server labels from the player options list
+        val playerOptions = doc.select("li.dooplay_player_option").mapNotNull { li ->
+            val nume = li.attr("data-nume").toIntOrNull() ?: return@mapNotNull null
+            val t = li.selectFirst("span.title")?.text()?.trim().orEmpty()
+            val s = li.selectFirst("span.server")?.text()?.trim().orEmpty()
+            PlayerOption(nume, t, s)
+        }
+
+        // v6: Dooplay "Similar titles" -> watch-next row (explicit if/else,
+        // a `?.let` on jspecify-annotated selectFirst breaks inference here)
+        val recommendations: List<SearchResponse> = run {
+            val rel = doc.selectFirst("#single_relacionados")
+            if (rel == null) emptyList()
+            else try {
+                Jsoup.parse(rel.outerHtml()).select("article").mapNotNull { toResult(it) }.take(12)
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
 
         // postid from body class, fallback to the ajax player options list
         val postid = Regex("postid-(\\d+)")
             .find(doc.body().attr("class") ?: "")?.groupValues?.get(1)
             ?: doc.selectFirst("li.dooplay_player_option[data-post]")?.attr("data-post")
 
-        val data = "$url##${postid ?: ""}"
+        // data: url##postid##nume:Title:server|nume:Title:server…
+        val serversData = playerOptions.joinToString("|") { "${it.nume}:${it.title}:${it.server}" }
+        val data = "$url##${postid ?: ""}##$serversData"
 
         return newMovieLoadResponse(title, url, TvType.NSFW, data) {
             this.posterUrl = poster
@@ -267,6 +346,9 @@ open class Krx18Provider : MainAPI() {
             this.tags = tags.ifEmpty { listOf("Krx18") }
             this.year = year
             this.duration = duration
+            this.actors = directors + actors
+            this.recommendations = recommendations
+            score?.let { this.score = it }
         }
     }
 
@@ -419,14 +501,19 @@ open class Krx18Provider : MainAPI() {
         if (embed.contains("playkrx18.site")) {
             val m3u8 = resolveNineStream(embed)
             if (!m3u8.isNullOrEmpty()) {
+                // v6: the file's native quality sits in /hls/<q>/ (one signed
+                // rendition per file — verified live: one post 720, another 1080)
+                val q = Regex("/hls/(\\d{3,4})/").find(m3u8)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: Qualities.Unknown.value
+                val qLabel = if (q > 0) " · ${q}p" else ""
                 callback(
                     newExtractorLink(
                         source = this.name,
-                        name = "$name - $server",
+                        name = "$name · $server$qLabel",
                         url = m3u8
                     ) {
                         this.referer = ""
-                        this.quality = Qualities.Unknown.value
+                        this.quality = q
                         this.type = ExtractorLinkType.M3U8
                         this.headers = mapOf("User-Agent" to UA)
                     }
@@ -484,7 +571,11 @@ open class Krx18Provider : MainAPI() {
     }
 
     /** All embed/direct sources found for a post, from every known Dooplay endpoint */
-    private suspend fun fetchEmbedUrls(pageUrl: String, postid: String?): List<Pair<String, String>> {
+    private suspend fun fetchEmbedUrls(
+        pageUrl: String,
+        postid: String?,
+        serverLabels: Map<Int, String> = emptyMap(),
+    ): List<Pair<String, String>> {
         val out = mutableListOf<Pair<String, String>>()
 
         // 1) dooplayer/v2 REST API - Dooplay 2.5.x route: /{postid}/{type}/{nume}
@@ -494,7 +585,7 @@ open class Krx18Provider : MainAPI() {
                 if (txt.isEmpty() || !txt.startsWith("{")) break
                 val embed = parseEmbedUrl(txt)
                 if (embed == null) break
-                out.add(embed to "Server $nume")
+                out.add(embed to serverLabel(nume, serverLabels))
             }
         }
 
@@ -520,7 +611,7 @@ open class Krx18Provider : MainAPI() {
                     val raw = obj.optString("embed_url", "") + "\n" + obj.optString("data", "")
                     val found = extractIframeSrc(raw)
                     if (found.isEmpty()) break
-                    found.forEach { src -> out.add(src to "Server $nume") }
+                    found.forEach { src -> out.add(src to serverLabel(nume, serverLabels)) }
                     break
                 } catch (e: Exception) {
                 }
@@ -528,6 +619,12 @@ open class Krx18Provider : MainAPI() {
         }
 
         return out.distinctBy { it.first }
+    }
+
+    /** "Server 1 · playkrx18.site" from the parsed player options, else "Server N" */
+    private fun serverLabel(nume: Int, labels: Map<Int, String>): String {
+        val v = labels[nume]
+        return if (v.isNullOrBlank()) "Server $nume" else v
     }
 
     // ---------------- LINKS ----------------
@@ -543,10 +640,21 @@ open class Krx18Provider : MainAPI() {
         val pageUrl = parts.getOrNull(0)?.trim().orEmpty()
         val postid = parts.getOrNull(1)?.trim().takeUnless { it.isNullOrEmpty() }
 
+        // v6: real server labels carried from load()
+        // ("nume:Title:server|…" — "Server 1:playkrx18.site" etc.)
+        val serverLabels: Map<Int, String> = parts.getOrNull(2)?.split("|")?.mapNotNull { entry ->
+            val seg = entry.split(":")
+            val nume = seg.getOrNull(0)?.trim()?.toIntOrNull() ?: return@mapNotNull null
+            val title = seg.getOrNull(1)?.trim().orEmpty()
+            val host = seg.getOrNull(2)?.trim().orEmpty()
+            val label = listOf(title, host).filter { it.isNotBlank() }.joinToString(" · ")
+            nume to label
+        }?.toMap() ?: emptyMap()
+
         var found = false
 
         // 1) Dooplay player APIs -> embed urls
-        val embeds = fetchEmbedUrls(pageUrl, postid)
+        val embeds = fetchEmbedUrls(pageUrl, postid, serverLabels)
         for ((embed, server) in embeds) {
             try {
                 if (handleEmbed(embed, server, subtitleCallback, callback)) found = true
