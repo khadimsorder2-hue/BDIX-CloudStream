@@ -23,6 +23,7 @@ import com.lagradost.cloudstream3.utils.AppUtils.tryParseJson
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.net.URLEncoder
 
@@ -192,6 +193,13 @@ class MovieLinkBDProvider : MainAPI() {
         "/language/english" to "English",
         "/southIndian" to "South Indian",
         "/language/korean" to "Korean",
+        "/tamil" to "Tamil",
+        "/telugu" to "Telugu",
+        "/malayalam" to "Malayalam",
+        "/kannada" to "Kannada",
+        "/mcu" to "MCU",
+        "/animation" to "Animation",
+        "/web-series" to "Web Series",
         "/anime" to "Anime Zone",
         "/drama" to "K/J/C Drama",
         "/ongoing" to "Ongoing Series",
@@ -202,7 +210,9 @@ class MovieLinkBDProvider : MainAPI() {
         "/category/wwe" to "WWE",
     )
 
-    /** WP category path for a CNC row path (null = use latest). */
+    /** WP category path for a CNC row path (null = use latest).
+     *  v6: the redesigned site exposes /tamil /telugu /malayalam /kannada
+     *  /mcu /animation and a real /korean/ — direct rows added. */
     private fun wpPathOf(cncPath: String): String? {
         val p = cncPath.trim('/').lowercase()
         return when {
@@ -212,9 +222,16 @@ class MovieLinkBDProvider : MainAPI() {
             "hindi-dubbed" in p -> "hindi-dubbed"
             p.endsWith("hindi") -> "hindi"
             "english" in p -> "english-movies"
-            "series" in p -> "web-series"
+            p == "web-series" || "series" in p -> "web-series"
             "horror" in p -> "horror"
-            "korean" in p || "drama" == p -> "web-series"
+            p == "tamil" -> "tamil"
+            p == "telugu" -> "telugu"
+            p == "malayalam" -> "malayalam"
+            p == "kannada" -> "kannada"
+            p == "mcu" -> "mcu"
+            p == "animation" -> "animation"
+            p == "korean" -> "korean"
+            "drama" == p -> "web-series"
             "action" in p || "thriller" in p || "romance" in p -> ""
             "anime" in p -> "web-series"
             else -> ""
@@ -308,16 +325,21 @@ class MovieLinkBDProvider : MainAPI() {
 
     // ------------------------------------------------------------------ cards
 
-    /** Platform B (WordPress) cards: a.ml-item-card. */
+    /** Platform B (WordPress) cards. v6: the site's 2026-12 redesign replaced
+     *  ml-item-card with article.vx-card-unit > a.vx-poster-box — both kept. */
     private fun parseCards(doc: Document): List<SearchResponse> {
-        return doc.select("a.ml-item-card, div.ml-item-card a[href]").mapNotNull { a ->
+        return doc.select("a.vx-poster-box, a.ml-item-card, div.ml-item-card a[href]").mapNotNull { a ->
             val href = a.attr("abs:href").ifBlank { a.attr("href") }
             if (href.isBlank() || !href.startsWith("http")) return@mapNotNull null
             if (href.contains("/generate/") || href.contains("#")) return@mapNotNull null
             var raw = a.attr("title")
             if (raw.isBlank()) {
-                val t = a.selectFirst(".ml-item-title")
+                val t = a.selectFirst(".vx-movie-heading, .ml-item-title")
                 if (t != null) raw = t.text()
+            }
+            if (raw.isBlank()) {
+                val img = a.selectFirst("img")
+                raw = img?.attr("alt").orEmpty()
             }
             val title = raw.replace(Regex("\\s+"), " ").trim()
             if (title.isEmpty()) return@mapNotNull null
@@ -555,16 +577,19 @@ class MovieLinkBDProvider : MainAPI() {
         }
     }
 
-    /** Platform B detail page (WordPress /generate/ flow — v4 logic). */
+    /** Platform B detail page (WordPress /generate/ flow — v6 selectors). */
     private suspend fun loadWp(url: String): LoadResponse {
         val doc = getDoc(url) ?: throw IllegalArgumentException("post unreachable: $url")
 
-        val title = doc.selectFirst("h1.ml-sh-title")?.text()?.replace(Regex("\\s+"), " ")?.trim()
+        val title = doc.selectFirst("h1.vx-post-title, h1.ml-sh-title")?.text()
+            ?.replace(Regex("\\s+"), " ")?.trim()
             ?.ifBlank { null }
             ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
             ?: doc.title().trim().ifBlank { url }
         val poster: String? = doc.selectFirst("meta[property=og:image]")?.attr("content")
             ?.ifBlank { null }
+            ?: doc.selectFirst(".vx-side-poster img")?.attr("src")
+                ?.ifBlank { null }
             ?: doc.selectFirst(".ml-sh-content img, .ml-item-thumb img")?.attr("data-src")
                 ?.ifBlank { null }
         val plot = doc.selectFirst("meta[property=og:description]")?.attr("content")?.trim()
@@ -572,8 +597,20 @@ class MovieLinkBDProvider : MainAPI() {
             ?: doc.selectFirst("meta[name=description]")?.attr("content")?.trim()?.ifBlank { null }
         val year = Regex("\\((\\d{4})\\)").find(title)?.groupValues?.get(1)?.toIntOrNull()
             ?: Regex("\\b(19|20)\\d{2}\\b").find(title)?.value?.toIntOrNull()
-        val tags = doc.select(".ml-sh-cats a, .ml-cat-badge").map { it.text().trim() }
+        val tags = doc.select(".vx-cat-pill, .ml-sh-cats a, .ml-cat-badge").map { it.text().trim() }
             .filter { it.isNotBlank() }.distinct().take(6).ifEmpty { null }
+
+        // v6: "You May Also Like" grid -> watch-next row (explicit if/else —
+        // a `?.let` on jspecify-annotated selectFirst breaks inference here)
+        val recommendations: List<SearchResponse> = run {
+            val rel = doc.selectFirst(".vx-related-grid")
+            if (rel == null) emptyList()
+            else try {
+                parseCards(Jsoup.parse(rel.outerHtml())).take(12)
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
 
         val sections = LinkedHashMap<String, MutableList<MlbdFile>>()
         var current = "Full"
@@ -634,17 +671,21 @@ class MovieLinkBDProvider : MainAPI() {
             episodes.sortBy { it.episode }
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = poster
                 this.plot = plot
                 this.tags = tags
                 this.year = year
+                this.recommendations = recommendations
             }
         } else {
             val data = MlbdPayload(files, downloads).toJson()
             newMovieLoadResponse(title, url, TvType.Movie, data) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = poster
                 this.plot = plot
                 this.tags = tags
                 this.year = year
+                this.recommendations = recommendations
             }
         }
     }

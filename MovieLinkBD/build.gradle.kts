@@ -1,12 +1,12 @@
 // use an integer for version numbers
-version = 5
+version = 6
 
 android {
     namespace = "com.redowan"
 }
 
 cloudstream {
-    description = "MovieLinkBD — dual platform (movielinkbd.one mirrors + movielinkbd.is): getLink/getWatch + vircloud-signed quality links, CNCVerse-grade extractors, per-source speed + view counters."
+    description = "MovieLinkBD — dual platform (movielinkbd.one mirrors + movielinkbd.is): v6 rebuilt for the site's Dec-2026 vx-theme redesign (old ml-item-card markup is gone — home rows were returning empty): new card parser, You-May-Also-Like recommendations, Tamil/Telugu/Malayalam/Kannada/MCU/Animation/Web-Series rows, vircloud-signed quality links, CNCVerse-grade extractors, per-source speed + view counters."
     authors = listOf("Redowan")
 
     /**
