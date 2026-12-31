@@ -282,7 +282,12 @@ open class Krx18Provider : MainAPI() {
         val duration = meta.firstOrNull { it.contains("min") }
             ?.let { Regex("(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() }
 
-        val tags = doc.select("nav.genres a, .genres a, .sgeneros a").map { it.text().trim() }
+        // v7: genres + post tags merged — the site's /tag/ links carry the
+        // full act/actress tag list (AnnaPlusOne, Doggystyle POV, Facial …)
+        val tags = (
+            doc.select("nav.genres a, .genres a, .sgeneros a").map { it.text().trim() } +
+                doc.select("a[href*=\"/tag/\"]").map { it.text().trim() }
+            )
             .filter { it.isNotBlank() && !it.equals("Genre:", true) }
             .distinct()
 
@@ -342,6 +347,7 @@ open class Krx18Provider : MainAPI() {
 
         return newMovieLoadResponse(title, url, TvType.NSFW, data) {
             this.posterUrl = poster
+            this.backgroundPosterUrl = poster
             this.plot = plot
             this.tags = tags.ifEmpty { listOf("Krx18") }
             this.year = year
