@@ -1,12 +1,12 @@
 // use an integer for version numbers
-version = 1
+version = 2
 
 android {
     namespace = "com.redowan.banglaplex"
 }
 
 cloudstream {
-    description = "BanglaPlex Movies & Web Series"
+    description = "BanglaPlex Movies & Web Series — moved to banglaplex.one (old .biz is dead), all 29 genre pages, verified live 2026-12-31"
     authors = listOf("Redowan")
 
     status = 1
@@ -17,5 +17,5 @@ cloudstream {
     )
     language = "bn"
 
-    iconUrl = "https://banglaplex.biz/uploads/system_logo/favicon_61916a9838d38.png"
+    iconUrl = "https://banglaplex.one/uploads/system_logo/favicon_61916a9838d38.png"
 }

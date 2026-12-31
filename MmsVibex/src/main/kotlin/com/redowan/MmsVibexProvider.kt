@@ -24,7 +24,7 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.jsoup.nodes.Element
 
 /**
- * MmsVibeX (https://mmsvibex.fit) - NSFW provider
+ * MmsVibeX (https://mmsvibex.live — moved from .fit which now 301s here) - NSFW provider
  *
  * Features:
  *  - Home page with ALL sorts (latest / popular / most-viewed / longest / random)
@@ -46,7 +46,7 @@ import org.jsoup.nodes.Element
  *  - Multi-source: every quality/variant on the player page is returned
  */
 open class MmsVibexProvider : MainAPI() {
-    override var mainUrl = "https://mmsvibex.fit"
+    override var mainUrl = "https://mmsvibex.live"
     override var name = "MmsVibeX"
     override val hasMainPage = true
     override val hasDownloadSupport = true

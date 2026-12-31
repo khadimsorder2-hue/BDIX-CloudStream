@@ -5,7 +5,16 @@ plugins {
 rootProject.name = "CloudstreamPlugins"
 
 // This file sets what projects are included. All new projects should get automatically included unless specified in "disabled" variable.
-val disabled = listOf<String>()
+// Dead sites (DNS NXDOMAIN, verified 2026-12-31 via Google DNS + live probes):
+//  - TheMoviesFlix: themoviesflix.email dead; official successor themoviesflix.video
+//    is a TMDb "Demo movie entry" layout-preview site with no playable streams
+//  - EmwBD: emwbd1.fun dead; imwbd.online is an empty Blogger shell
+//  - FootReplays: footreplays.com dead, no successor found
+val disabled = listOf<String>(
+    "TheMoviesFlix",
+    "EmwBD",
+    "FootReplays",
+)
 
 File(rootDir, ".").eachDir { dir ->
     if (!disabled.contains(dir.name) && File(dir, "build.gradle.kts").exists()) {

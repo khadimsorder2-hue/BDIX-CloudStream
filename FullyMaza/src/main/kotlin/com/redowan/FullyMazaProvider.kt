@@ -24,7 +24,39 @@ import org.jsoup.nodes.Element
 
 
 class FullyMazaProvider : MainAPI() {
-    override var mainUrl = "https://fullymaza.qpon"
+    override var mainUrl = "https://blackwhiz.com"
+
+    /**
+     * v8: fullymaza.qpon / fullmaza.net are dead — fullmaza.net 301s to
+     * blackwhiz.com (same operators, rebrand). Resolve the first live base
+     * that serves the expected theme markup and cache it (MovieLinkBD
+     * resolveBase pattern); the dead .qpon/.net stay as last-resort fallbacks.
+     */
+    @Volatile
+    private var resolvedBase: String? = null
+
+    private val baseCandidates = listOf(
+        "https://blackwhiz.com",
+        "https://fullmaza.net",
+        "https://fullymaza.qpon",
+    )
+
+    private suspend fun resolveBase(): String {
+        resolvedBase?.let { return it }
+        for (b in baseCandidates) {
+            try {
+                val doc = app.get(b, timeout = 20).document
+                if (doc.selectFirst("article.movi-item, .blog-starter-standard-post__entry-content") != null) {
+                    resolvedBase = b
+                    return b
+                }
+            } catch (e: Exception) {
+                // next candidate
+            }
+        }
+        resolvedBase = baseCandidates[0]
+        return resolvedBase!!
+    }
     override var name = "FullyMaza"
     override var lang = "en"
     override val hasMainPage = true
@@ -48,7 +80,8 @@ class FullyMazaProvider : MainAPI() {
     override suspend fun getMainPage(
         page: Int, request: MainPageRequest
     ): HomePageResponse {
-        val doc = app.get("$mainUrl${request.data}page/$page", timeout = 30).document
+        val base = resolveBase()
+        val doc = app.get("$base${request.data}page/$page", timeout = 30).document
         val home = if (request.name == "Latest") {
             doc.select("article.movi-item > div").mapNotNull { toLatestResult(it) }
         } else {
@@ -95,7 +128,8 @@ class FullyMazaProvider : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val doc = app.get("$mainUrl/?s=$query", cacheTime = 60, timeout = 30).document
+        val base = resolveBase()
+        val doc = app.get("$base/?s=$query", cacheTime = 60, timeout = 30).document
         return doc.select(".blog-starter-standard-post__entry-content").mapNotNull { toResult(it) }
     }
 

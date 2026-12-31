@@ -26,7 +26,7 @@ import com.lagradost.cloudstream3.utils.AppUtils.tryParseJson
 import java.net.URLEncoder
 
 /**
- * SouthFreak (southfreak.vip — "SouthFreak.com Hindi Dubbed Movies Google Drive").
+ * SouthFreak (southfreak.homes — moved from .vip which now 301s here; CF-fronted).
  *
  * Site anatomy (probed live, 2026-10):
  *  - WordPress (custom SouthFreakTheme). Post URLs live at the domain root:
@@ -55,7 +55,7 @@ import java.net.URLEncoder
  *    single-episode posts load as movies.
  */
 class SouthFreakProvider : MainAPI() {
-    override var mainUrl = "https://southfreak.vip"
+    override var mainUrl = "https://southfreak.homes"
     override var name = "SouthFreak"
     override var lang = "hi"
     override val hasMainPage = true

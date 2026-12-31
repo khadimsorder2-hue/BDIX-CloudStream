@@ -24,7 +24,7 @@ import com.lagradost.cloudstream3.utils.loadExtractor
 import org.jsoup.nodes.Element
 
 open class BanglaPlexProvider : MainAPI() {
-    override var mainUrl = "https://banglaplex.biz"
+    override var mainUrl = "https://banglaplex.one"
     override var name = "BanglaPlex"
     override var lang = "bn"
     override val hasMainPage = true
@@ -43,8 +43,31 @@ open class BanglaPlexProvider : MainAPI() {
         "/genre/bengali-movies.html" to "Bengali Movies",
         "/genre/bengali-web-series.html" to "Bengali Web Series",
         "/genre/bollywood-movies.html" to "Bollywood Movies",
+        "/genre/bollywood-series.html" to "Bollywood Series",
         "/genre/south-indian-movies.html" to "South Indian Movies",
         "/genre/hollywood-movies.html" to "Hollywood Movies",
+        "/genre/hollywood-web-series.html" to "Hollywood Web Series",
+        "/genre/dual-audio-movies.html" to "Dual Audio Movies",
+        "/genre/dual-audio-series.html" to "Dual Audio Series",
+        "/genre/korean-movies.html" to "Korean Movies",
+        "/genre/korean-web-series.html" to "Korean Web Series",
+        "/genre/japanese-movies.html" to "Japanese Movies",
+        "/genre/japanese-series.html" to "Japanese Series",
+        "/genre/chinese-movies.html" to "Chinese Movies",
+        "/genre/indonesia-movie.html" to "Indonesian Movies",
+        "/genre/action.html" to "Action",
+        "/genre/comedy.html" to "Comedy",
+        "/genre/crime.html" to "Crime",
+        "/genre/documentary.html" to "Documentary",
+        "/genre/drama.html" to "Drama",
+        "/genre/family.html" to "Family",
+        "/genre/fantasy.html" to "Fantasy",
+        "/genre/history.html" to "History",
+        "/genre/horror.html" to "Horror",
+        "/genre/kids.html" to "Kids",
+        "/genre/thriller.html" to "Thriller",
+        "/genre/western.html" to "Western",
+        "/genre/69k-uhd-420fps.html" to "6/9K UHD 420fps",
     )
 
     override suspend fun getMainPage(

@@ -1,5 +1,5 @@
 // use an integer for version numbers
-version = 1
+version = 2
 
 android {
     namespace = "com.redowan"
@@ -31,5 +31,5 @@ cloudstream {
     )
     language = "hi"
 
-    iconUrl = "https://southfreak.vip/wp-content/uploads/2023/08/favicon.png"
+    iconUrl = "https://southfreak.homes/wp-content/uploads/2023/08/favicon.png"
 }
