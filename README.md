@@ -13,6 +13,7 @@ Plugins are auto-built on every push via GitHub Actions and published to the `bu
 
 ### Plugins (25)
 - **(BDIX) ICC Ftp** — ICC FTP (10.16.100.244) with all 36 categories, search, session gate handling
+- **Fojik** (v7 best-of-repo build) — https://fojik.site — Hindi dual audio 480p-4K. Live-verified 2026-12-31: all 49 categories (Latest first, series last), paginated search, site IMDb score, Similar-titles recommendations, dub/sub badges, [Complete] series status, per-server view counters + speed class (Fast | N views), season packs → per-episode direct GDrive/R2 files, screenshot backdrops, YouTube trailers, full cast
 - **DirectDrama** — https://directdrama.com — 31,000+ free short dramas. Popular / new / completed / dubbed series, all 23 genres, paginated search, native 1080p HLS with subtitles
 - **StreamingVerticals** — https://www.streamingverticals.com — free vertical mini-dramas (ReelShort, DramaBox, ShortMax, GoodShort). Live Action + AI, full movies, wide-screen, all genres, full search
 - **SouthFreak** — https://southfreak.vip — Hindi dubbed / dual audio / Bengali / South movies + WEB series. All 44 site categories (languages, genres, IMDb 250, natok/telefilm, reality shows), REST search, IMDb & storyline metadata, download buttons resolved via TechZed into direct GDFlix R2 CDN + MultiCloud streams

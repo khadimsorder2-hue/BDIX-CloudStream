@@ -21,27 +21,31 @@ import java.util.Base64
  * Fojik (fojik.site) — MLWBD-style Dooplay WordPress site (Hindi dual audio,
  * 480p–4K GDRive releases).
  *
- * v4 — "no link found" fix (verified live 2026-12-15):
- *  - ROOT CAUSE: the rotated _0x sss arrays were parsed with `it.value`
- *    (quotes included) so the api path never decoded -> every relay chain
- *    died -> zero links. Fixed with proper group extraction + a flat scan of
- *    ALL quoted literals for a /path-decoding one (covers old vurl template,
- *    rotated arrays and L-prefixed b64).
- *  - boabd.com GDS finals now resolved: POST clouddownload -> meta refresh ->
- *    signed r2.cloudflarestorage.com direct file (verified HTTP 206).
- *  - cdn-hub /url? -> /embed? 302 -> googleusercontent direct stream kept.
- *  - Quality is taken from the links-page <p> block ("505MB 480p : ..."),
- *    so every server row carries the right 480p/720p/1080p/HEVC label.
- *  - Parallel (Semaphore) server resolving — a full movie resolves in seconds.
- *  - mainPage order per request: Latest Movies -> Hindi -> Hindi Dubbed ->
- *    Dual Audio -> Bangla (search-based; the site has no Bangla genre) ->
- *    all remaining categories.
+ * v7 — "best of the repo" build (verified live 2026-12-31):
+ *  - PAGINATED SEARCH: search(query, page) via SearchResponseList — page 2+
+ *    fetches ?s=…&paged=N (verified live: 35 more articles on paged=2).
+ *  - IMDb SCORE on the info page: #repimdb strong (e.g. "8.6 2,084 votes")
+ *    -> Score.from10 so sync/rating UI works.
+ *  - RECOMMENDATIONS: the Dooplay "Similar titles" block
+ *    (#single_relacionados article) becomes the watch-next row.
+ *  - DUB/SUB badges: addDubStatus on every card — Dual Audio / Hindi Dubbed
+ *    titles show the dub badge, ESub titles show the sub badge.
+ *  - SERIES STATUS: "[Complete]" in the title -> ShowStatus.Completed.
+ *  - SOURCE STATS (ported from Mlsbd): persistent per-host view counters +
+ *    speed class on every emitted link — "Fojik GDS 1080p [Fast | 4 views]".
+ *  - genre/china added (new category on the live site).
+ *  - cacheTime=60 on catalog/detail requests.
  *
- * Relay chain (verified end-to-end live):
+ * v6 — series/season decode fixed: full links-page scan (per-season go2.php
+ * li lines the old <p>-scan missed), parked technews24.me relay skipped,
+ * cdn-hub album.php decoded into per-episode direct googleusercontent streams.
+ *
+ * Relay chain (verified end-to-end live 2026-12-31):
  *   detail page FU/FN form -> POST blog.php -> sharelink-*.shop/dld2.php
  *   -> freethemesy.shop/dld2.php -> sss page -> POST {s, v} -> links page
  *   -> go2.php/go.php anchors (Referer = links page!) -> sharelink-3 relays
- *   -> sss page -> POST {s, v} -> cdn-hub /embed 302 googleusercontent
+ *   (FU5 -> FU7 at /dld2/) -> sss page -> POST {s, v} (v may be empty)
+ *   -> cdn-hub /embed 302 googleusercontent direct
  *   or boabd.com -> clouddownload -> r2.cloudflarestorage.com
  */
 class FojikProvider : MainAPI() {
@@ -86,6 +90,7 @@ class FojikProvider : MainAPI() {
         // 5. every other language on fojik.site (all live-verified)
         "genre/korean" to "Korean",
         "genre/japanese-chinese" to "Japanese & Chinese",
+        "genre/china" to "China",
         "genre/tamil" to "Tamil",
         "genre/telugu" to "Telugu",
         "genre/malayalam" to "Malayalam",
@@ -166,7 +171,8 @@ class FojikProvider : MainAPI() {
             if (page <= 1) "$mainUrl/?s=$q" else "$mainUrl/?s=$q&paged=$page"
         } else if (page <= 1) "$mainUrl/${request.data}/"
         else "$mainUrl/${request.data}/page/$page/"
-        val doc = app.get(url, headers = headers, timeout = 30).document
+        // v7: 60s cache (BanglaPlex discipline) — category pages are cheap to re-serve
+        val doc = app.get(url, headers = headers, timeout = 30, cacheTime = 60).document
         val items = parseCards(doc)
         return newHomePageResponse(request.name, items, hasNext = items.size >= 10)
     }
@@ -197,6 +203,10 @@ class FojikProvider : MainAPI() {
             val type = if (isSeries(href, title)) TvType.TvSeries else TvType.Movie
             val quality = qualityRe.find(title)?.value
             val clean = cleanTitle(title)
+            val lower = title.lowercase()
+            val dub = "dual audio" in lower || "hindi dubbed" in lower || "hindi org" in lower ||
+                "dual-audio" in href || "hindi-dubbed" in href
+            val sub = "esub" in lower || "eng sub" in lower || "e-sub" in lower
             out.add(
                 if (type == TvType.TvSeries) {
                     newTvSeriesSearchResponse(clean, href, type) {
@@ -204,6 +214,7 @@ class FojikProvider : MainAPI() {
                         this.year = year
                         this.score = rating
                         addQuality(quality ?: "")
+                        addDubStatus(dub, sub)
                     }
                 } else {
                     newMovieSearchResponse(clean, href, type) {
@@ -211,6 +222,7 @@ class FojikProvider : MainAPI() {
                         this.year = year
                         this.score = rating
                         addQuality(quality ?: "")
+                        addDubStatus(dub, sub)
                     }
                 }
             )
@@ -220,9 +232,21 @@ class FojikProvider : MainAPI() {
 
     // ---------------------------------------------------------------- search
 
-    override suspend fun search(query: String): List<SearchResponse> {
-        val doc = app.get("$mainUrl/?s=${query.trim()}", headers = headers, timeout = 30).document
-        return parseCards(doc)
+    /**
+     * v7: paginated search (SouthFreak pattern). The WP search supports
+     * &paged=N — verified live, page 2 returns 35 more articles.
+     */
+    override suspend fun search(query: String, page: Int): SearchResponseList {
+        val q = query.trim()
+        if (q.isEmpty()) return newSearchResponseList(emptyList(), false)
+        val url = if (page <= 1) "$mainUrl/?s=$q" else "$mainUrl/?s=$q&paged=$page"
+        val doc = try {
+            app.get(url, headers = headers, timeout = 30, cacheTime = 30).document
+        } catch (e: Exception) {
+            return newSearchResponseList(emptyList(), false)
+        }
+        val results = parseCards(doc).distinctBy { it.url }
+        return newSearchResponseList(results, results.size >= 10)
     }
 
     // ------------------------------------------------------------------ load
@@ -254,7 +278,7 @@ class FojikProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val doc = app.get(url, headers = headers, timeout = 30).document
+        val doc = app.get(url, headers = headers, timeout = 30, cacheTime = 60).document
         val fullTitle = doc.selectFirst("h1")?.text()?.trim()
             ?: doc.selectFirst("meta[property=og:title]")?.attr("content").orEmpty()
         val title = cleanTitle(fullTitle)
@@ -296,6 +320,23 @@ class FojikProvider : MainAPI() {
         val trailer = doc.selectFirst("li.dooplay_player_option[data-post]")?.attr("data-post")
             ?.let { fetchTrailer(it) }
 
+        // v7: site IMDb rating from the info block (<b id="repimdb"><strong>8.6</strong>)
+        val imdbScore = doc.selectFirst("#repimdb strong")?.text()?.trim()
+            ?.replace(Regex("[^0-9.]"), "")?.toFloatOrNull()?.let { Score.from10(it) }
+
+        // v7: Dooplay "Similar titles" block (#single_relacionados) -> watch-next row
+        val recommendations: List<SearchResponse> =
+            doc.selectFirst("#single_relacionados")?.let { rel ->
+                try {
+                    parseCards(Jsoup.parse(rel.outerHtml()))
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }.orEmpty().take(12)
+
+        // v7: "[Complete]" anywhere in the title -> completed series
+        val complete = Regex("(?i)\\[\\s*complete\\s*]|\\bcomplete\\b").containsMatchIn(fullTitle)
+
         return if (isSeries) {
             // each download row becomes one playable "episode" named by quality
             val episodes = if (rows.isNotEmpty()) {
@@ -322,6 +363,9 @@ class FojikProvider : MainAPI() {
                 this.tags = tags
                 this.plot = plot
                 this.actors = directors + actors
+                this.recommendations = recommendations
+                this.showStatus = if (complete) ShowStatus.Completed else ShowStatus.Ongoing
+                imdbScore?.let { this.score = it }
                 addTrailer(trailer)
             }
         } else {
@@ -334,6 +378,8 @@ class FojikProvider : MainAPI() {
                 this.tags = tags
                 this.plot = plot
                 this.actors = directors + actors
+                this.recommendations = recommendations
+                imdbScore?.let { this.score = it }
                 addTrailer(trailer)
             }
         }
@@ -759,9 +805,16 @@ class FojikProvider : MainAPI() {
         return any
     }
 
+    /**
+     * v7: every emitted link records a persistent view count for its final
+     * host and carries a speed class — "Fojik GDS 1080p [Fast | 4 views]"
+     * (SourceStats pattern ported from Mlsbd).
+     */
     private suspend fun emit(callback: (ExtractorLink) -> Unit, label: String, url: String, quality: Int) {
+        val host = SourceStats.hostKeyOf(url)
+        SourceStats.record(host)
         callback(
-            newExtractorLink(this.name, label, url) {
+            newExtractorLink(this.name, SourceStats.decorate(host, label), url) {
                 this.referer = mainUrl
                 this.quality = quality
                 this.type = ExtractorLinkType.VIDEO

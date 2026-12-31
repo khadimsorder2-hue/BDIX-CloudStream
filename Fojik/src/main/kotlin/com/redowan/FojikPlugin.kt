@@ -7,6 +7,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class FojikPlugin : Plugin() {
     override fun load(context: Context) {
+        SourceStats.init(context)
         registerMainAPI(FojikProvider())
     }
 }
