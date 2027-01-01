@@ -135,8 +135,10 @@ class KoreanPornMovieProvider : MainAPI() {
                 .split(Regex("\\bsynopsis\\b\\s*:?", RegexOption.IGNORE_CASE), limit = 2)
                 .getOrNull(1)?.trim()?.ifBlank { null }
 
-        val actors = doc.select("div#video-actors a").map { ActorData(Actor(it.text().trim())) }
-            .filter { it.name.isNotBlank() }
+        val actors = doc.select("div#video-actors a").mapNotNull { a ->
+            val n = a.text().trim()
+            if (n.isBlank()) null else ActorData(Actor(n))
+        }
 
         // v2: the theme uses a.label links for genres + tags now
         val tags = doc.select("a.label").map { it.text().trim() }
