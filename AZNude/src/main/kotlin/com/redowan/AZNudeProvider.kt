@@ -90,6 +90,23 @@ class AZNudeProvider : MainAPI() {
         private const val POSTER_SUFFIX = "-gigantic-4.jpg"
         private const val TOKEN_TTL_MS = 25L * 60L * 1000L
 
+        /**
+         * The API matches whole words, so compound tags like "breastfondling"
+         * return nothing — these spaced queries verified live (2027-01-02).
+         */
+        private val TAG_QUERY = mapOf(
+            "breastfondling" to "breast fondling",
+            "groupnudity" to "group nudity",
+            "outdoornudity" to "outdoor nudity",
+            "publicnudity" to "public nudity",
+            "reversecowgirl" to "reverse cowgirl",
+            "bouncingboobs" to "bouncing boobs",
+            "roughsex" to "rough sex",
+            "skinnydip" to "skinny dip",
+            "breastsucking" to "breast sucking",
+            "strapon" to "strap on",
+        )
+
         private val TAGS = listOf(
             "topless", "undressing", "black", "shower", "pokies", "missionary",
             "stripper", "latina", "breastfondling", "upskirt", "doggystyle",
@@ -216,8 +233,13 @@ class AZNudeProvider : MainAPI() {
         return w
     }
 
-    private suspend fun apiVideos(query: String, page: Int = 1): List<VideoItem> =
-        apiSearchSafe(query, page, type = "videos")?.data?.videos ?: emptyList()
+    private suspend fun apiVideos(query: String, page: Int = 1): List<VideoItem> {
+        val v = apiSearchSafe(query, page, type = "videos")?.data?.videos ?: emptyList()
+        if (v.isNotEmpty()) return v
+        // compound tags ("breastfondling") match only as spaced words
+        val spaced = TAG_QUERY[query] ?: return v
+        return apiSearchSafe(spaced, page, type = "videos")?.data?.videos ?: emptyList()
+    }
 
     // ---------------- packing: playback info rides inside the card URL ----------------
 
@@ -275,7 +297,6 @@ class AZNudeProvider : MainAPI() {
             this.posterUrl = pj.posterUrl()
             this.episode = index
             this.season = 1
-            duration?.toDoubleOrNull()?.toInt()?.takeIf { it > 0 }?.let { this.duration = it }
         }
     }
 
@@ -467,7 +488,7 @@ class AZNudeProvider : MainAPI() {
 
     // ---------------- LINKS ----------------
 
-    private fun emitLink(
+    private suspend fun emitLink(
         url: String,
         label: String,
         quality: Int,
