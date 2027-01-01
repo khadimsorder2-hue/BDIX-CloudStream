@@ -15,6 +15,7 @@ import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mainPageOf
+import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
@@ -87,6 +88,19 @@ class AZNudeProvider : MainAPI() {
         *TAGS.map { "/browse/tags/vids/$it/" to it }.toTypedArray()
     )
 
+    // v3 FIX ("nothing loads"): aznude.com runs Cloudflare bot-fight —
+    // requests without a browser User-Agent get a 403 challenge (verified
+    // 2027-01-01: okhttp/no-UA -> 403, browser UA -> 200). Every site request
+    // now carries browser headers + the CloudflareKiller interceptor
+    // (the same pattern Krx18 uses for its CF-fronted host).
+    private val cfKiller = CloudflareKiller()
+
+    private val siteHeaders = mapOf(
+        "User-Agent" to FIREFOX_UA,
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language" to "en-US,en;q=0.9",
+    )
+
 
     /** v2: fixUrlNull is not available on this pinned API — local helper */
     private fun fixUrl(u: String?): String? {
@@ -98,7 +112,7 @@ class AZNudeProvider : MainAPI() {
     // ---------------- HOME (tag browse, /browse/tags/vids/<tag>/<N>.html) ----------------
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val url = "$mainUrl${request.data}$page.html"
-        val doc = app.get(url).document
+        val doc = app.get(url, headers = siteHeaders, interceptor = cfKiller).document
         val home = doc.select("div.media-list div.media-list-item").mapNotNull { it.toCardResult() }
         return newHomePageResponse(request.name, home, home.isNotEmpty())
     }
@@ -201,7 +215,7 @@ class AZNudeProvider : MainAPI() {
 
     // ---------------- LOAD ----------------
     override suspend fun load(url: String): LoadResponse {
-        val doc = app.get(url).document
+        val doc = app.get(url, headers = siteHeaders, interceptor = cfKiller).document
 
         // scene pages (azncdn / mrskin) are direct playable pages
         if (url.contains("/azncdn/") || url.contains("/mrskin/")) {
@@ -288,7 +302,7 @@ class AZNudeProvider : MainAPI() {
         if (data.isBlank()) return false
         var found = false
         val doc = try {
-            app.get(data).document
+            app.get(data, headers = siteHeaders, interceptor = cfKiller).document
         } catch (e: Exception) {
             return false
         }
@@ -335,7 +349,7 @@ class AZNudeProvider : MainAPI() {
                 .firstOrNull()?.attr("abs:href")
             if (scene != null && scene.startsWith("http")) {
                 try {
-                    val sd = app.get(scene).document
+                    val sd = app.get(scene, headers = siteHeaders, interceptor = cfKiller).document
                     Regex("file:\\s*\"([^\"]+)\"")
                         .findAll(sd.html())
                         .map { it.groupValues[1] }
