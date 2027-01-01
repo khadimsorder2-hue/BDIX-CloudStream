@@ -36,32 +36,30 @@ import java.net.URLEncoder
 /**
  * AZNude (https://www.aznude.com) — NSFW provider.
  *
- * v4 rebuild ("still not working" — CF-immune architecture, live-verified
- * 2027-01-02): the v3 fix was correct against the site, but EVERY page the
- * plugin fetched lives on www.aznude.com, which is behind Cloudflare. On
- * networks where Cloudflare challenges okhttp the whole provider dies even
- * with browser UA + CloudflareKiller (unsolvable headless). v4 moves
- * everything that can move off the CF zone:
- *  - Cloud Run JSON API (main-aq7es5tiuq-uc.a.run.app) has NO Cloudflare:
- *    /app/search-token + /app/exp/initial-search (tokened x-sid/x-st, ~25 min
- *    TTL, re-minted on failure). Verified: type=videos filter, sortByDate,
- *    page (videos cap at 18/page).
- *  - player_json in every API video carries the direct HLS url ("h") and the
- *    poster ("i"); every mp4 rendition is derivable from the poster base as
- *    <base>-lo/-hi/-hd.mp4 (verified live: 206 on both hash-style and named
- *    scenes). So a card created from API data carries its own playback info
- *    packed into the card URL (#AZN|<hls>|<mp4base>|<title>) and
- *    load()/loadLinks() need NO HTML fetch at all.
- *  - HOME: HTML tag browse (exact site order + real pagination) stays
- *    primary; when Cloudflare blocks it (or it comes back empty) the row
- *    falls back to the API query for that tag (18 newest videos).
- *  - SEARCH: API only. Celeb/movie cards carry the search query (#AZNQ=) so
- *    load() can rebuild their scene lists from the API when HTML is blocked.
- *  - Scene pages reached from HTML lists still resolve through the proven
- *    jwplayer scan (works whenever the HTML did).
- *  - v3's shortClip filter REMOVED: the site does NOT hide sub-20s clips —
- *    it filtered out 11 of 33 real scenes on the topless page (verified).
- *  - cdn2.aznude.com media loads with no Referer (verified 200/206).
+ * v5 ALBUM rebuild ("album shows only one video — where are the other
+ * videos and the photos?", live-browsed 2027-01-02): on the site an album
+ * is the MOVIE page — it lists every scene video AND the photo gallery
+ * (lightbox-grouped) together. A celeb page is the same: 6 videos + 25
+ * photos across 5 movie albums for Lou Lampros (verified). The old load()
+ * only emitted videos, and a scene click played exactly one clip.
+ *  - Scene pages now resolve their own movie via the page's
+ *    .single-video-movie-info link (present on BOTH named and hash-style
+ *    scenes, verified) and load() returns the whole ALBUM as a series:
+ *    every sibling scene + every photo, with the clicked scene first.
+ *    Named scenes can also derive the movie page straight from their URL
+ *    (/azncdn/<celeb>/<movie-slug>/... -> /view/movie/<letter>/<slug>.html,
+ *    verified on 3 slugs); if Cloudflare blocks the album fetch the packed
+ *    single video still plays (CF-free path kept).
+ *  - Celeb/movie pages emit videos AND photos: photos are the full-res
+ *    cdn2 image URLs (each card links its .jpg directly, verified) served
+ *    as image streams (ExoPlayer/Media3 renders still images).
+ *  - HOME: added Recent Photos + Popular Photos rows (/browse/images/...,
+ *    real site pages, 35 items/page, verified markup). The Cloud Run API
+ *    has no photo endpoint (type=photos -> error, verified) so photo rows
+ *    need the HTML path only.
+ *  - v4's CF-immune API architecture unchanged: home tag rows fall back to
+ *    the tokened API (player_json -> HLS + derived -lo/-hi/-hd.mp4), search
+ *    is API-only, compound tags use spaced queries.
  *
  * Marked pure NSFW: hidden from normal movie/TV sections — enable NSFW in
  * Settings > Providers > Preferred media type to see and use this provider.
@@ -90,6 +88,19 @@ class AZNudeProvider : MainAPI() {
         private const val POSTER_SUFFIX = "-gigantic-4.jpg"
         private const val TOKEN_TTL_MS = 25L * 60L * 1000L
 
+        private val IMAGE_EXT = Regex("\\.(jpe?g|png|webp|gif)(\\?|#|$)", RegexOption.IGNORE_CASE)
+
+        private val TAGS = listOf(
+            "topless", "undressing", "black", "shower", "pokies", "missionary",
+            "stripper", "latina", "breastfondling", "upskirt", "doggystyle",
+            "threesome", "groupnudity", "cunnilingus", "bottomless", "bbw",
+            "milf", "outdoornudity", "blowjob", "publicnudity", "reversecowgirl",
+            "fingering", "labia", "bouncingboobs", "masturbating", "orgasm",
+            "orgy", "indian", "dildo", "roughsex", "skinnydip", "scissoring",
+            "breastsucking", "handjob", "spanking", "penetration", "strapon",
+            "anus", "shaved", "cum",
+        )
+
         /**
          * The API matches whole words, so compound tags like "breastfondling"
          * return nothing — these spaced queries verified live (2027-01-02).
@@ -106,21 +117,12 @@ class AZNudeProvider : MainAPI() {
             "breastsucking" to "breast sucking",
             "strapon" to "strap on",
         )
-
-        private val TAGS = listOf(
-            "topless", "undressing", "black", "shower", "pokies", "missionary",
-            "stripper", "latina", "breastfondling", "upskirt", "doggystyle",
-            "threesome", "groupnudity", "cunnilingus", "bottomless", "bbw",
-            "milf", "outdoornudity", "blowjob", "publicnudity", "reversecowgirl",
-            "fingering", "labia", "bouncingboobs", "masturbating", "orgasm",
-            "orgy", "indian", "dildo", "roughsex", "skinnydip", "scissoring",
-            "breastsucking", "handjob", "spanking", "penetration", "strapon",
-            "anus", "shaved", "cum",
-        )
     }
 
     override val mainPage = mainPageOf(
-        *TAGS.map { "/browse/tags/vids/$it/" to it }.toTypedArray()
+        *TAGS.map { "/browse/tags/vids/$it/" to it }.toTypedArray(),
+        "/browse/images/recent/" to "Recent Photos",
+        "/browse/images/popular/" to "Popular Photos",
     )
 
     // HTML requests keep browser headers + CloudflareKiller: harmless when
@@ -153,7 +155,6 @@ class AZNudeProvider : MainAPI() {
         val text: String = "",
         val url: String = "",
         val thumb: String? = null,
-        val duration: String? = null,
         @JsonProperty("player_json") val playerJson: String? = null,
         @JsonProperty("celeb_urls") val celebUrls: String? = null,
     )
@@ -275,6 +276,13 @@ class AZNudeProvider : MainAPI() {
     private fun PlayerJson?.posterUrl(): String? =
         this?.poster?.takeIf { it.startsWith("http") }
 
+    /** lightbox text is "Movie<small>Celeb</small>" */
+    private fun lightboxParts(raw: String?): Pair<String, String> {
+        val album = raw?.substringBefore("<small>")?.trim().orEmpty()
+        val celeb = raw?.substringAfter("<small>", "")?.removeSuffix("</small>")?.trim().orEmpty()
+        return album to celeb
+    }
+
     private fun VideoItem.toPackedCard(): SearchResponse? {
         val title = text.trim().takeIf { it.isNotBlank() } ?: return null
         val sceneUrl = fixUrl(url) ?: return null
@@ -300,7 +308,7 @@ class AZNudeProvider : MainAPI() {
         }
     }
 
-    // ---------------- HOME (tag browse, HTML primary / API fallback) ----------------
+    // ---------------- HOME (HTML primary / API fallback) ----------------
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val home = try {
@@ -313,6 +321,11 @@ class AZNudeProvider : MainAPI() {
         }
         if (home.isNotEmpty()) return newHomePageResponse(request.name, home, true)
 
+        // photo rows have no API equivalent (no photo endpoint) — stop here
+        if (request.data.contains("/browse/images/")) {
+            return newHomePageResponse(request.name, emptyList(), false)
+        }
+
         // Cloudflare blocked the HTML (or it came back empty) — the CF-free
         // API serves the newest videos for this tag. (API ignores page for
         // videos, so only page 1 has content.)
@@ -323,10 +336,26 @@ class AZNudeProvider : MainAPI() {
     }
 
     private fun Element.toCardResult(): SearchResponse? {
-        val title = this.selectFirst("img")?.attr("alt")?.trim() ?: return null
-        val href = fixUrl(this.selectFirst("a")?.attr("href")) ?: return null
+        val a = this.selectFirst("a[href]") ?: return null
+        val href = a.attr("href")
         val poster = this.selectFirst("img")?.attr("src")?.takeIf { it.startsWith("http") }
-        return newMovieSearchResponse(title, href, TvType.NSFW) { this.posterUrl = poster }
+
+        // photo card: the link IS the full-res image (lightbox = "Movie<small>Celeb</small>")
+        if (a.attr("data-type") == "pic" || IMAGE_EXT.containsMatchIn(href)) {
+            val (album, celeb) = lightboxParts(a.attr("lightbox"))
+            val title = listOf(album, celeb).filter { it.isNotBlank() }.joinToString(" — ")
+                .ifBlank { "AZNude Photo" }
+            return newMovieSearchResponse(
+                title,
+                packSceneUrl(href, null, null, title),
+                TvType.NSFW
+            ) { this.posterUrl = poster }
+        }
+
+        val title = this.selectFirst("img")?.attr("alt")?.trim() ?: return null
+        return newMovieSearchResponse(title, fixUrl(href) ?: return null, TvType.NSFW) {
+            this.posterUrl = poster
+        }
     }
 
     // ---------------- SEARCH (tokened REST API) ----------------
@@ -366,8 +395,17 @@ class AZNudeProvider : MainAPI() {
     // ---------------- LOAD ----------------
 
     override suspend fun load(url: String): LoadResponse {
-        // 1. packed scene card — playback info rides in the URL, no HTML fetch
+        // 1. packed card — scene video (playback info rides in the URL) or photo
         unpackSceneUrl(url)?.let { p ->
+            // album first: scene cards expand to the movie album (named scenes
+            // derive the movie page from the URL; zero extra requests needed)
+            moviePageUrlFromScene(p.sceneUrl)?.let { albumUrl ->
+                try {
+                    buildAlbumFromHtml(albumUrl, p.sceneUrl)?.let { return it }
+                } catch (e: Exception) {
+                    // Cloudflare/network — fall back to the CF-free single video
+                }
+            }
             val data = if (p.hls == null && p.mp4Base == null) p.sceneUrl else url
             return newMovieLoadResponse(p.title ?: "AZNude Scene", p.sceneUrl, TvType.NSFW, data) {
                 this.posterUrl = p.mp4Base?.plus(POSTER_SUFFIX)
@@ -383,7 +421,8 @@ class AZNudeProvider : MainAPI() {
                 ""
             }
             val htmlError: Exception = try {
-                return loadCelebOrMovieFromHtml(real)
+                return buildAlbumFromHtml(real)
+                    ?: throw IllegalStateException("empty album page")
             } catch (e: Exception) {
                 e
             }
@@ -404,9 +443,16 @@ class AZNudeProvider : MainAPI() {
             }
         }
 
-        // 3. scene pages (azncdn / mrskin) are direct playable pages
+        // 3. scene pages (azncdn / mrskin): the page links its own movie —
+        //    load the full album; if that fails, fall back to the single scene
         if (url.contains("/azncdn/") || url.contains("/mrskin/")) {
             val doc = app.get(url, headers = siteHeaders, interceptor = cfKiller).document
+            val movieHref = doc.selectFirst(".single-video-movie-info a[href*=\"/view/movie/\"]")
+                ?.attr("href")
+            if (movieHref != null) {
+                buildAlbumFromHtml(fixUrl(movieHref) ?: "", url)?.let { return it }
+            }
+            // no movie link (or album empty): keep the single-scene behavior
             val title = doc.title().trim().substringBefore(" - AZNude").ifBlank { "AZNude Scene" }
             val poster = doc.selectFirst("link[rel=preload][as=image]")?.attr("href")
                 ?.takeIf { it.startsWith("http") }
@@ -420,9 +466,10 @@ class AZNudeProvider : MainAPI() {
             }
         }
 
-        // 4. celeb / movie view pages -> series of scene pages
+        // 4. celeb / movie view pages — the album itself
         if (url.contains("/view/celeb/") || url.contains("/view/movie/")) {
-            return loadCelebOrMovieFromHtml(url)
+            return buildAlbumFromHtml(url)
+                ?: throw IllegalStateException("no episodes found on $url")
         }
 
         // 5. any other page: generic movie with the page's own metadata
@@ -446,13 +493,31 @@ class AZNudeProvider : MainAPI() {
         }
     }
 
-    private suspend fun loadCelebOrMovieFromHtml(url: String): LoadResponse {
+    /**
+     * /azncdn/<celeb>/<movie-slug>/<file>.html and /mrskin/<celeb>/<movie>/<file>.html
+     * -> /view/movie/<letter>/<movie-slug>.html (verified on 3 slugs).
+     * Hash-style scenes (/azncdn/<hash>/<hash>-hd.html) have no slug -> null.
+     */
+    private fun moviePageUrlFromScene(sceneUrl: String): String? {
+        val m = Regex("/(?:azncdn|mrskin)/[^/]+/([^/]+)/[^/]+\\.html", RegexOption.IGNORE_CASE)
+            .find(sceneUrl) ?: return null
+        val slug = m.groupValues[1]
+        if (slug.isBlank()) return null
+        return "$mainUrl/view/movie/${slug.substring(0, 1).lowercase()}/$slug.html"
+    }
+
+    /**
+     * The ALBUM: a celeb/movie view page lists every scene video AND the
+     * lightbox-grouped photo gallery. Photos are emitted as image-stream
+     * episodes (the card links the full-res cdn2 .jpg directly).
+     */
+    private suspend fun buildAlbumFromHtml(url: String, featuredSceneUrl: String? = null): LoadResponse? {
+        if (url.isBlank() || !url.startsWith("http")) return null
         val doc = app.get(url, headers = siteHeaders, interceptor = cfKiller).document
         val title = doc.selectFirst("h1")?.text()?.trim()?.ifBlank { null }
             ?: doc.title().trim().substringBefore(" - AZNude")
 
-        // site markup: banner wrapper is gone — first scene thumb as poster
-        val poster = doc.select("div.media-list-item.video-list-item img")
+        val poster = doc.select("div.media-list-item img")
             .firstOrNull()?.attr("src")?.takeIf { it.startsWith("http") }
         val plot = doc.selectFirst("meta[name=description]")?.attr("content")?.trim()
         val tags = doc.select("a[href*=\"/tags/vids/\"]").map { it.text().trim() }
@@ -460,7 +525,11 @@ class AZNudeProvider : MainAPI() {
         val rating = doc.selectFirst("span.rating-score")?.text()?.trim()
             ?.replace(Regex("[^0-9.]"), "")?.toFloatOrNull()
 
-        val episodes = mutableListOf<Episode>()
+        // drafts so the clicked scene can be moved first, then numbered
+        data class EpDraft(val key: String, val data: String, val name: String, val poster: String?)
+        val items = mutableListOf<EpDraft>()
+
+        // scene videos
         for (el in doc.select("div.media-list-item.video-list-item")) {
             val a = el.selectFirst("a[href]") ?: continue
             val href = fixUrl(a.attr("href")) ?: continue
@@ -468,14 +537,49 @@ class AZNudeProvider : MainAPI() {
             val img = el.selectFirst("img")
             val name = img?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
                 ?: a.attr("title")?.trim()?.takeIf { it.isNotBlank() }
-                ?: "Scene ${episodes.size + 1}"
-            val poster2 = img?.attr("src")?.takeIf { it.startsWith("http") }
-            episodes.add(newEpisode(data = href) {
-                this.name = name
-                this.posterUrl = poster2
-                this.episode = episodes.size + 1
+                ?: "Scene ${items.size + 1}"
+            items.add(EpDraft(href, href, name, img?.attr("src")?.takeIf { it.startsWith("http") }))
+        }
+
+        // photo gallery (lightbox items — the a href IS the full-res image)
+        for (el in doc.select("div.media-list-item.media-item")) {
+            val a = el.selectFirst("a[href]") ?: continue
+            val img = a.attr("href")
+            if (!IMAGE_EXT.containsMatchIn(img)) continue
+            val (album, celeb) = lightboxParts(a.attr("lightbox"))
+            val label = when {
+                album.isNotBlank() && album != title -> album
+                celeb.isNotBlank() -> celeb
+                else -> ""
+            }
+            val name = if (label.isNotBlank()) "Photo ${items.size + 1} · $label" else "Photo ${items.size + 1}"
+            items.add(
+                EpDraft(
+                    img, img, name,
+                    el.selectFirst("img")?.attr("src")?.takeIf { it.startsWith("http") }
+                )
+            )
+        }
+
+        if (items.isEmpty()) return null
+
+        // the scene the user clicked goes first
+        if (featuredSceneUrl != null) {
+            val feat = featuredSceneUrl.substringBefore(PACK_MARK)
+            val idx = items.indexOfFirst { it.key == feat }
+            if (idx > 0) {
+                val hit = items.removeAt(idx)
+                items.add(0, hit)
+            }
+        }
+
+        val episodes = items.mapIndexed { i, d ->
+            newEpisode(data = d.data) {
+                this.name = d.name
+                this.posterUrl = d.poster
+                this.episode = i + 1
                 this.season = 1
-            })
+            }
         }
 
         return newTvSeriesLoadResponse(title, url, TvType.NSFW, episodes) {
@@ -516,7 +620,6 @@ class AZNudeProvider : MainAPI() {
     ): Boolean {
         if (data.isBlank()) return false
 
-        // packed playback info: HLS + derived mp4 renditions, zero requests
         val packed = unpackSceneUrl(data)
         if (packed != null && (packed.hls != null || packed.mp4Base != null)) {
             var found = false
@@ -534,6 +637,12 @@ class AZNudeProvider : MainAPI() {
         }
 
         val target = packed?.sceneUrl ?: data
+
+        // photo albums: the "stream" is the full-res image itself
+        if (IMAGE_EXT.containsMatchIn(target)) {
+            emitLink(target, "Photo", Qualities.Unknown.value, false, callback)
+            return true
+        }
 
         // scene page embeds a jwplayer; scan its scripts (proven v2/v3 path)
         val doc = try {
