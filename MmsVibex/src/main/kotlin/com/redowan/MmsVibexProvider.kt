@@ -201,8 +201,11 @@ open class MmsVibexProvider : MainAPI() {
             ?: imgSrc(post.selectFirst("img"))
             ?: cleanImg(post.attr("data-main-thumb"))
 
+        // v8: HD badge chip from the card markup
+        val hd = post.selectFirst("span.hd-video")?.text()?.trim()?.takeIf { it.isNotBlank() }
         return newMovieSearchResponse(title, url, TvType.NSFW) {
             this.posterUrl = poster
+            hd?.let { addQuality(it) }
         }
     }
 
@@ -279,8 +282,12 @@ open class MmsVibexProvider : MainAPI() {
             ?.trim()
             ?: return null
         val thumb = post.embedded?.featuredMedia?.firstOrNull()?.sourceUrl
+        // v8: release year from the REST date field
+        val year = post.date?.trim()?.substringBefore("-")?.toIntOrNull()
+            ?.takeIf { it in 1990..2030 }
         return newMovieSearchResponse(title, link, TvType.NSFW) {
             this.posterUrl = thumb
+            year?.let { this.year = it }
         }
     }
 

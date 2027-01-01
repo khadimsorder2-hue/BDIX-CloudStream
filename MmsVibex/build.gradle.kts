@@ -1,5 +1,5 @@
 // use an integer for version numbers
-version = 7
+version = 8
 
 android {
     namespace = "com.redowan"
@@ -8,7 +8,7 @@ android {
 cloudstream {
     description = """
         MmsVibeX - desi viral mms leaks site. Ad-free direct streams.
-        v7 FULL WIRING (live-verified 2026-12-31): instant quick search via the
+        v8: HD quality chips on cards + release year on search results. v7 FULL WIRING (live-verified 2026-12-31): instant quick search via the
         site's own search-suggest API, new AI category, views/likes shown on the
         info page, per-link quality parsing, CDN moved to cdn.mmsvibex.live
         (both hosts accepted in every fallback), per-source speed class +
