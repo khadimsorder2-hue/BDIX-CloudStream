@@ -5,6 +5,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
+import java.net.URLEncoder
 
 /**
  * VideoCelebs (https://videocelebs.net) — NSFW provider.
@@ -97,7 +98,10 @@ class VideoCelebsProvider : MainAPI() {
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
-        val document = app.get("${mainUrl}/search/${query}/page/$page").document
+        // multi-word queries must be encoded — raw spaces break the URL
+        // (verified live: "jessikah brown" fails, "jessikah+brown" -> 200)
+        val q = URLEncoder.encode(query, "UTF-8")
+        val document = app.get("${mainUrl}/search/${q}/page/$page").document
         val results = document.select("div.item.big").mapNotNull { it.toMainPageResult() }
         return newSearchResponseList(results, hasNext = results.isNotEmpty())
     }
