@@ -84,6 +84,14 @@ class AZNudeProvider : MainAPI() {
         *TAGS.map { "/browse/tags/vids/$it/" to it }.toTypedArray()
     )
 
+
+    /** v2: fixUrlNull is not available on this pinned API — local helper */
+    private fun fixUrl(u: String?): String? {
+        if (u.isNullOrBlank()) return null
+        if (u.startsWith("http")) return u
+        return mainUrl + (if (u.startsWith("/")) u else "/$u")
+    }
+
     // ---------------- HOME (tag browse, /browse/tags/vids/<tag>/<N>.html) ----------------
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val url = "$mainUrl${request.data}$page.html"
@@ -94,8 +102,8 @@ class AZNudeProvider : MainAPI() {
 
     private fun Element.toCardResult(): SearchResponse? {
         val title = this.selectFirst("img")?.attr("alt")?.trim() ?: return null
-        val href = fixUrlNull(this.selectFirst("a")?.attr("href")) ?: return null
-        val poster = fixUrlNull(this.selectFirst("img")?.attr("src"))
+        val href = fixUrl(this.selectFirst("a")?.attr("href")) ?: return null
+        val poster = fixUrl(this.selectFirst("img")?.attr("src"))
         val stamp = this.selectFirst("span.video-timestamp")?.text()
         if (stamp != null && shortClip.matches(stamp)) return null
         return newMovieSearchResponse(title, href, TvType.NSFW) { this.posterUrl = poster }
@@ -158,19 +166,19 @@ class AZNudeProvider : MainAPI() {
 
             wrapper.data?.celebs?.filter { it.url.contains("/view/celeb/") }?.forEach { c ->
                 val t = c.text.trim().takeIf { it.isNotBlank() } ?: return@forEach
-                out.add(newMovieSearchResponse(t, fixUrlNull(c.url) ?: return@forEach, TvType.NSFW) {
-                    c.thumb?.takeIf { it.isNotBlank() }?.let { this.posterUrl = fixUrlNull("$CDN2$it") }
+                out.add(newMovieSearchResponse(t, fixUrl(c.url) ?: return@forEach, TvType.NSFW) {
+                    c.thumb?.takeIf { it.isNotBlank() }?.let { this.posterUrl = fixUrl("$CDN2$it") }
                 })
             }
             wrapper.data?.movies?.filter { it.url.contains("/view/movie/") }?.forEach { mv ->
                 val t = mv.text.trim().takeIf { it.isNotBlank() } ?: return@forEach
-                out.add(newMovieSearchResponse(t, fixUrlNull(mv.url) ?: return@forEach, TvType.NSFW) {
-                    mv.thumb?.takeIf { it.isNotBlank() }?.let { this.posterUrl = fixUrlNull("$CDN2$it") }
+                out.add(newMovieSearchResponse(t, fixUrl(mv.url) ?: return@forEach, TvType.NSFW) {
+                    mv.thumb?.takeIf { it.isNotBlank() }?.let { this.posterUrl = fixUrl("$CDN2$it") }
                 })
             }
             wrapper.data?.videos?.forEach { vd ->
                 val t = vd.text.trim().takeIf { it.isNotBlank() } ?: return@forEach
-                out.add(newMovieSearchResponse(t, fixUrlNull(vd.url) ?: return@forEach, TvType.NSFW) {
+                out.add(newMovieSearchResponse(t, fixUrl(vd.url) ?: return@forEach, TvType.NSFW) {
                     vd.playerJson?.let { pj ->
                         Regex("\"i\":\"([^\"]+)\"").find(pj)?.groupValues?.get(1)?.let { this.posterUrl = it }
                     }
@@ -178,8 +186,8 @@ class AZNudeProvider : MainAPI() {
             }
             wrapper.data?.stories?.filter { it.url.contains("/view/celeb/") }?.forEach { st ->
                 val t = st.text.trim().takeIf { it.isNotBlank() } ?: return@forEach
-                out.add(newMovieSearchResponse(t, fixUrlNull(st.url) ?: return@forEach, TvType.NSFW) {
-                    st.thumb?.takeIf { it.isNotBlank() }?.let { this.posterUrl = fixUrlNull(it) }
+                out.add(newMovieSearchResponse(t, fixUrl(st.url) ?: return@forEach, TvType.NSFW) {
+                    st.thumb?.takeIf { it.isNotBlank() }?.let { this.posterUrl = fixUrl(it) }
                 })
             }
             out.distinctBy { it.url }
@@ -224,14 +232,14 @@ class AZNudeProvider : MainAPI() {
             val episodes = mutableListOf<Episode>()
             for (el in doc.select("div.media-list-item.video-list-item")) {
                 val a = el.selectFirst("a[href]") ?: continue
-                val href = fixUrlNull(a.attr("href")) ?: continue
+                val href = fixUrl(a.attr("href")) ?: continue
                 if (!href.contains("/azncdn/") && !href.contains("/mrskin/")) continue
                 val img = el.selectFirst("img")
                 val name = img?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
                     ?: a.attr("title")?.trim()?.takeIf { it.isNotBlank() }
                     ?: "Scene ${episodes.size + 1}"
                 val poster2 = img?.attr("src")?.takeIf { it.startsWith("http") }
-                episodes.add(newEpisode(href) {
+                episodes.add(newEpisode(data = href) {
                     this.name = name
                     this.posterUrl = poster2
                     this.episode = episodes.size + 1
@@ -257,7 +265,7 @@ class AZNudeProvider : MainAPI() {
             .map { it.text().trim() }.filter { it.isNotBlank() }.distinct().take(12).ifEmpty { null }
         val actors = doc.select("a[href*=\"/view/celeb/\"]").map { it.text().trim() }
             .filter { it.isNotBlank() }.distinct().take(8)
-            .map { Actor(it) }
+            .map { ActorData(Actor(it)) }
 
         return newMovieLoadResponse(title, url, TvType.NSFW, url) {
             this.posterUrl = poster

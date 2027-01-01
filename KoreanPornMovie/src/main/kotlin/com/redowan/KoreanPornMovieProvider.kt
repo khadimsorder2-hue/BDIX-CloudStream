@@ -63,6 +63,14 @@ class KoreanPornMovieProvider : MainAPI() {
         "random" to "Random",
     )
 
+
+    /** local helper — fixUrlNull is not available on this pinned API */
+    private fun fixUrl(u: String?): String? {
+        if (u.isNullOrBlank()) return null
+        if (u.startsWith("http")) return u
+        return mainUrl + (if (u.startsWith("/")) u else "/$u")
+    }
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val pagePath = if (page <= 1) "" else "/page/$page/"
         val url = "$mainUrl$pagePath?filter=${request.data}"
@@ -73,9 +81,9 @@ class KoreanPornMovieProvider : MainAPI() {
 
     private fun Element.toSearchResponse(): SearchResponse? {
         val title = this.selectFirst("header.entry-header span")?.text()?.trim() ?: return null
-        val href = fixUrlNull(this.selectFirst("a")?.attr("href")) ?: return null
-        val poster = this.attr("data-main-thumb").takeIf { it.isNotEmpty() }?.let { fixUrlNull(it) }
-            ?: this.selectFirst("img")?.attr("src")?.let { fixUrlNull(it) }
+        val href = fixUrl(this.selectFirst("a")?.attr("href")) ?: return null
+        val poster = this.attr("data-main-thumb").takeIf { it.isNotEmpty() }?.let { fixUrl(it) }
+            ?: this.selectFirst("img")?.attr("src")?.let { fixUrl(it) }
         return newMovieSearchResponse(title, href, TvType.NSFW) {
             this.posterUrl = poster
         }
