@@ -1,5 +1,5 @@
 // use an integer for version numbers
-version = 3
+version = 4
 
 android {
     namespace = "com.redowan"
@@ -8,21 +8,22 @@ android {
 cloudstream {
     description = """
         AZNude (aznude.com) — nude celebrity scenes database.
-        v3 FIX ("nothing loads"): the site runs Cloudflare bot-fight —
-        requests without a browser User-Agent get a 403 challenge. Every
-        site request now carries browser headers + a CloudflareKiller
-        interceptor (Krx18 pattern).
-        v2 rebuild (deeply re-analysed live 2027-01-01): tag browsing fixed —
-        pagination moved to /browse/tags/vids/<tag>/<N>.html (the old
-        page.html URLs 404); scenes moved to /azncdn/ and /mrskin/ pages
-        which resolve through the jwplayer scan into HLS + LQ/HQ/HD mp4
-        renditions (verified live on both hosts); celeb/movie view pages
-        load their scenes as episodes; search via the site's tokened REST
-        API (celebs + movies + videos + stories, verified live).
-        All 40 tag rows.
-        Marked pure NSFW: hidden from normal movie/TV sections — enable NSFW
-        in Settings > Providers > Preferred media type to see and use it.
-    """.trimIndent().trimIndent()
+        v4 FIX (CF-immune rebuild — "still not working"): everything v3 fetched
+        lived on www.aznude.com behind Cloudflare; on networks where CF
+        challenges okhttp the whole provider died even with browser UA +
+        CloudflareKiller. v4 moves playback off the CF zone: the site's own
+        Cloud Run JSON API (NO Cloudflare) now feeds home-tag fallback, search
+        and scene lists; every API video carries player_json with the direct
+        HLS url and the mp4 renditions derivable from its poster
+        (-lo/-hi/-hd.mp4, verified live), packed into the card URL so
+        load/loadLinks need zero HTML fetches. HTML tag browse stays primary
+        when Cloudflare lets it through; celeb/movie search cards carry the
+        query (#AZNQ=) so their scene lists rebuild from the API when HTML is
+        blocked. v3's shortClip filter removed (it hid 11 of 33 real scenes
+        on the topless page — the site does NOT hide sub-20s clips).
+        All 40 tag rows. Marked pure NSFW: enable NSFW in Settings >
+        Providers > Preferred media type to see and use this provider.
+    """.trimIndent()
     authors = listOf("Redowan", "khadimsorder2-hue")
 
     status = 1
