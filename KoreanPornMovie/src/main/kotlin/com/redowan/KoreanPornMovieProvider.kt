@@ -1,6 +1,7 @@
 package com.redowan
 
 import com.lagradost.cloudstream3.Actor
+import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
@@ -134,7 +135,7 @@ class KoreanPornMovieProvider : MainAPI() {
                 .split(Regex("\\bsynopsis\\b\\s*:?", RegexOption.IGNORE_CASE), limit = 2)
                 .getOrNull(1)?.trim()?.ifBlank { null }
 
-        val actors = doc.select("div#video-actors a").map { Actor(it.text().trim()) }
+        val actors = doc.select("div#video-actors a").map { ActorData(Actor(it.text().trim())) }
             .filter { it.name.isNotBlank() }
 
         // v2: the theme uses a.label links for genres + tags now
