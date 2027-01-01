@@ -64,6 +64,44 @@ class SouthFreakProvider : MainAPI() {
     override val hasQuickSearch = false
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Others)
 
+    /**
+     * v4: southfreak.homes sits behind Cloudflare's modern challenge
+     * platform (cf_chl_opt + challenge-platform scripts, no solvable form —
+     * verified 2027-01-01), so EVERY in-app request was failing. The same
+     * site runs on https://southfreak.app with no Cloudflare at all (REST
+     * API, post pages, techzed links and TMDb jpg posters all verified
+     * live). Resolve the first base whose REST API answers and cache it;
+     * .homes stays as the last-resort fallback.
+     */
+    @Volatile
+    private var resolvedBase: String? = null
+
+    private val baseCandidates = listOf(
+        "https://southfreak.app",
+        "https://southfreak.homes",
+    )
+
+    private suspend fun resolveBase(): String {
+        resolvedBase?.let { return it }
+        for (b in baseCandidates) {
+            try {
+                val res = app.get(
+                    "$b/wp-json/wp/v2/posts?per_page=1&_fields=id",
+                    headers = docHeaders,
+                    timeout = 20
+                )
+                if (res.isSuccessful) {
+                    resolvedBase = b
+                    return b
+                }
+            } catch (e: Exception) {
+                // try the next candidate
+            }
+        }
+        resolvedBase = baseCandidates[0]
+        return resolvedBase!!
+    }
+
     /** Link-protector page every download button points at. */
     private val techzedUrl = "https://techzed.info"
 
@@ -236,10 +274,11 @@ class SouthFreakProvider : MainAPI() {
      */
     private suspend fun fetchRecommendations(url: String): List<SearchResponse> {
         return try {
+            val base = resolveBase()
             val slug = url.trimEnd('/').substringAfterLast('/')
             if (slug.isBlank()) return emptyList()
             val refText = app.get(
-                "$mainUrl/wp-json/wp/v2/posts?slug=$slug&_fields=id,categories",
+                "$base/wp-json/wp/v2/posts?slug=$slug&_fields=id,categories",
                 headers = docHeaders, timeout = 20
             ).text
             val refs = tryParseJson<List<WpRef>>(refText) ?: return emptyList()
@@ -247,7 +286,7 @@ class SouthFreakProvider : MainAPI() {
             val postId = me.id ?: return emptyList()
             val catId = me.categories.firstOrNull() ?: return emptyList()
             wpPosts(
-                "$mainUrl/wp-json/wp/v2/posts?categories=$catId" +
+                "$base/wp-json/wp/v2/posts?categories=$catId" +
                     "&exclude=$postId&per_page=10&_fields=id,title,link,content"
             ).filter { it.url != url }.take(10)
         } catch (e: Exception) {
@@ -259,10 +298,11 @@ class SouthFreakProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
+        val base = resolveBase()
         val url = if (request.data == "latest") {
-            "$mainUrl/wp-json/wp/v2/posts?per_page=20&page=$page"
+            "$base/wp-json/wp/v2/posts?per_page=20&page=$page"
         } else {
-            "$mainUrl/wp-json/wp/v2/posts?categories=${request.data}" +
+            "$base/wp-json/wp/v2/posts?categories=${request.data}" +
                 "&per_page=20&page=$page"
         }
         val items = wpPosts(url)
@@ -275,7 +315,8 @@ class SouthFreakProvider : MainAPI() {
     override suspend fun search(query: String, page: Int): SearchResponseList {
         val q = query.trim()
         if (q.isEmpty()) return newSearchResponseList(emptyList(), false)
-        val url = "$mainUrl/wp-json/wp/v2/posts?search=" + URLEncoder.encode(q, "UTF-8") +
+        val base = resolveBase()
+        val url = "$base/wp-json/wp/v2/posts?search=" + URLEncoder.encode(q, "UTF-8") +
                 "&per_page=20&page=$page"
         val results = wpPosts(url).distinctBy { it.url }
         return newSearchResponseList(results, results.size >= 20)

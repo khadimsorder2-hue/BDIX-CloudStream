@@ -113,6 +113,20 @@ class MovieLinkBDProvider : MainAPI() {
         }
     }
 
+    /**
+     * v7 FIX ("posters gone"): the Dec-2026 redesign serves every poster as
+     * .avif, which CloudStream's image loader cannot decode on most Android
+     * builds (AVIF needs Android 12+ platform decoding). The filenames are
+     * TMDb poster hashes — the same file exists as a jpg on image.tmdb.org
+     * (verified 6/6 live 2027-01-01), so map every site/hub poster URL to
+     * its TMDb jpeg original. Unmatched URLs pass through unchanged.
+     */
+    private fun tmdbPoster(u: String?): String? {
+        if (u.isNullOrBlank()) return null
+        val m = Regex("([A-Za-z0-9_-]{16,})\\.avif(?:\\?.*)?$").find(u) ?: return u
+        return "https://image.tmdb.org/t/p/w500/${m.groupValues[1]}.jpg"
+    }
+
     /** Parked / shell page: says "coming soon"-ish and has no real cards. */
     private fun isStubPage(doc: Document, html: String): Boolean {
         if (doc.select("a.ml-item-card, a[href*='/getLink/'], a[href*='generate/?file=']").isNotEmpty()) {
@@ -296,7 +310,7 @@ class MovieLinkBDProvider : MainAPI() {
                     val title = obj.optString("title", "").trim()
                     val postUrl = decodeB64(obj.optString("link", "")) ?: continue
                     if (title.isBlank() || !postUrl.startsWith("http")) continue
-                    val poster = obj.optString("image", "").ifBlank { null }
+                    val poster = tmdbPoster(obj.optString("image", "").ifBlank { null })
                     if (isSeries(postUrl, title)) {
                         items.add(newTvSeriesSearchResponse(title, postUrl, TvType.TvSeries) { this.posterUrl = poster })
                     } else {
@@ -344,9 +358,9 @@ class MovieLinkBDProvider : MainAPI() {
             val title = raw.replace(Regex("\\s+"), " ").trim()
             if (title.isEmpty()) return@mapNotNull null
             val img = a.selectFirst("img")
-            val poster: String? = if (img == null) null else img.attr("data-src")
-                .ifBlank { img.attr("src") }
-                .ifBlank { null }
+            val poster: String? = if (img == null) null else tmdbPoster(
+                img.attr("data-src").ifBlank { img.attr("src") }.ifBlank { null }
+            )
             if (isSeries(href, title)) {
                 newTvSeriesSearchResponse(title, href, TvType.TvSeries) { this.posterUrl = poster }
             } else {
@@ -586,12 +600,14 @@ class MovieLinkBDProvider : MainAPI() {
             ?.ifBlank { null }
             ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
             ?: doc.title().trim().ifBlank { url }
-        val poster: String? = doc.selectFirst("meta[property=og:image]")?.attr("content")
-            ?.ifBlank { null }
-            ?: doc.selectFirst(".vx-side-poster img")?.attr("src")
+        val poster: String? = tmdbPoster(
+            doc.selectFirst("meta[property=og:image]")?.attr("content")
                 ?.ifBlank { null }
-            ?: doc.selectFirst(".ml-sh-content img, .ml-item-thumb img")?.attr("data-src")
-                ?.ifBlank { null }
+                ?: doc.selectFirst(".vx-side-poster img")?.attr("src")
+                    ?.ifBlank { null }
+                ?: doc.selectFirst(".ml-sh-content img, .ml-item-thumb img")?.attr("data-src")
+                    ?.ifBlank { null }
+        )
         val plot = doc.selectFirst("meta[property=og:description]")?.attr("content")?.trim()
             ?.ifBlank { null }
             ?: doc.selectFirst("meta[name=description]")?.attr("content")?.trim()?.ifBlank { null }
